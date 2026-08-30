@@ -72,6 +72,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.historyList.SetWidth(msg.Width)
 		m.historyList.SetHeight(msg.Height - 8)
 		m.filepicker.Height = msg.Height - 8
+		if m.state == stateForm {
+			m.clampFormScroll()
+		}
 		return m, nil
 	case tea.KeyMsg:
 		if m.helpOpen {
@@ -86,7 +89,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case stateFilePicker:
 			return m.updateFilePicker(msg)
 		case stateForm:
-			return m.updateForm(msg)
+			next, cmd := m.updateForm(msg)
+			// Clamp here rather than in View so scroll and focus changes from
+			// any handler above settle on the real model.
+			if fm, ok := next.(model); ok {
+				fm.clampFormScroll()
+				return fm, cmd
+			}
+			return next, cmd
 		case stateGroupPrompt:
 			return m.updateGroupPrompt(msg)
 		case stateHistory:

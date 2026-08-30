@@ -205,18 +205,57 @@ func renderListHelp(selected list.Item) string {
 	return line1 + "\n" + line2
 }
 
-func renderFormHelp() string {
-	entries := []string{
+// wrapHelpEntries packs help entries into lines that fit within width. An
+// unwrapped bar overflows narrow terminals, which then hard-wrap it and throw
+// off every line-based layout calculation downstream.
+func wrapHelpEntries(entries []string, width int) string {
+	if width < 8 {
+		width = 8
+	}
+	budget := width - helpBarStyle.GetHorizontalPadding()
+	if budget < 1 {
+		budget = 1
+	}
+
+	sep := helpSepStyle.Render(" | ")
+	sepWidth := lipgloss.Width(sep)
+
+	var lines []string
+	cur, curWidth := "", 0
+	for _, e := range entries {
+		w := lipgloss.Width(e)
+		switch {
+		case cur == "":
+			cur, curWidth = e, w
+		case curWidth+sepWidth+w <= budget:
+			cur += sep + e
+			curWidth += sepWidth + w
+		default:
+			lines = append(lines, cur)
+			cur, curWidth = e, w
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+
+	for i, l := range lines {
+		lines[i] = helpBarStyle.Width(width).Render(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderFormHelp(width int) string {
+	return wrapHelpEntries([]string{
 		helpEntry("tab", "next"),
 		helpEntry("enter", "next/save"),
 		helpEntry("ctrl+t", "test conn"),
 		helpEntry("pick", "key file"),
 		helpEntry("←→", "group"),
+		helpEntry("pgup/pgdn", "scroll"),
 		helpEntry("?", "help"),
 		helpEntry("esc", "cancel"),
-	}
-	sep := helpSepStyle.Render(" | ")
-	return helpBarStyle.Render(strings.Join(entries, sep))
+	}, width)
 }
 
 func renderHistoryHelp() string {

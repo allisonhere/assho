@@ -32,6 +32,14 @@ func (m model) updateFilePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// formPageStep is how far pgup/pgdown move the form viewport.
+func (m model) formPageStep() int {
+	if step := m.formViewportHeight() / 2; step > 0 {
+		return step
+	}
+	return 1
+}
+
 func (m model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
@@ -39,6 +47,17 @@ func (m model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?":
 		m.helpOpen = true
+		return m, nil
+	// Scroll keys must be ones no text input consumes: every form field is a
+	// textinput, so plain letters (j/k) and readline keys (ctrl+u) are out.
+	case "pgdown":
+		m.formScroll += m.formPageStep()
+		return m, nil
+	case "pgup":
+		m.formScroll -= m.formPageStep()
+		if m.formScroll < 0 {
+			m.formScroll = 0
+		}
 		return m, nil
 	case "ctrl+t":
 		h := Host{

@@ -67,6 +67,8 @@ type model struct {
 	scanning    bool  // true while Docker scan in progress
 	width       int   // terminal width
 	height      int   // terminal height
+	formScroll  int   // scroll offset for form view
+	formFollow  int   // focusIndex the form scroll last followed
 	listDelete  listDeleteState
 	status      statusState
 	history     []HistoryEntry
@@ -440,6 +442,8 @@ func (m *model) focusInputs() tea.Cmd {
 
 func (m *model) resetForm() {
 	m.form.focusIndex = 0
+	m.formScroll = 0
+	m.formFollow = 0
 	m.form.formError = ""
 	m.form.keyPickFocus = false
 	m.form.deleteFocus = false
