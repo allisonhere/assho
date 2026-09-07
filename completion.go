@@ -28,6 +28,9 @@ _assho_completions() {
         completion)
             COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur"))
             ;;
+        export)
+            COMPREPLY=($(compgen -W "--output -o" -- "$cur"))
+            ;;
         *)
             COMPREPLY=($(compgen -W "connect test list export completion --version" -- "$cur"))
             ;;
@@ -64,6 +67,11 @@ _assho() {
             shells=(bash zsh fish)
             _describe 'shell' shells
             ;;
+        export)
+            local -a flags
+            flags=('--output:write to file instead of stdout' '-o:write to file instead of stdout')
+            _describe 'flag' flags
+            ;;
     esac
 }
 compdef _assho assho`
@@ -71,7 +79,7 @@ compdef _assho assho`
 const fishCompletion = `# fish completion for assho
 # Install: assho completion fish > ~/.config/fish/completions/assho.fish
 function __assho_no_subcommand
-    not __fish_seen_subcommand_from connect test list completion --version
+    not __fish_seen_subcommand_from connect test list export completion --version
 end
 
 complete -c assho -f
@@ -82,4 +90,5 @@ complete -c assho -n '__assho_no_subcommand' -a export     -d 'Print hosts as SS
 complete -c assho -n '__assho_no_subcommand' -a completion -d 'Generate shell completions'
 complete -c assho -n '__assho_no_subcommand' -a --version  -d 'Print version'
 complete -c assho -n '__fish_seen_subcommand_from connect test' \
-    -a '(assho _aliases 2>/dev/null)'`
+    -a '(assho _aliases 2>/dev/null)'
+complete -c assho -n '__fish_seen_subcommand_from export' -s o -l output -d 'Write to file instead of stdout' -r -F`

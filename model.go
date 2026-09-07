@@ -105,18 +105,21 @@ type model struct {
 }
 
 type formState struct {
-	inputs       []textinput.Model
-	focus        formControl
-	viewport     viewport.Model
-	selectedHost *Host  // For editing
-	formError    string // inline form validation/action error
-	deleteArmed  bool   // true when delete confirmation is armed
-	testStatus   string // Status message for connection test
-	testResult   bool   // true = success, false = failure
-	testing      bool   // true while connection test in progress
-	groupOptions []string
-	groupIndex   int
-	groupCustom  bool
+	initialValues []string
+	returnState   state
+	discardArmed  bool
+	inputs        []textinput.Model
+	focus         formControl
+	viewport      viewport.Model
+	selectedHost  *Host  // For editing
+	formError     string // inline form validation/action error
+	deleteArmed   bool   // true when delete confirmation is armed
+	testStatus    string // Status message for connection test
+	testResult    bool   // true = success, false = failure
+	testing       bool   // true while connection test in progress
+	groupOptions  []string
+	groupIndex    int
+	groupCustom   bool
 }
 
 type groupPromptState struct {
@@ -472,6 +475,8 @@ func (m *model) focusInputs() tea.Cmd {
 }
 
 func (m *model) resetForm() {
+	m.form.returnState = stateList
+	m.form.discardArmed = false
 	m.form.focus = controlAlias
 	m.form.formError = ""
 	m.form.deleteArmed = false
@@ -483,6 +488,30 @@ func (m *model) resetForm() {
 	m.form.inputs[fieldPort].SetValue("22")
 	m.form.inputs[fieldPort].CursorEnd()
 	m.form.inputs[fieldAlias].Focus()
+	m.captureFormValues()
+}
+
+func (m *model) captureFormValues() {
+	m.form.initialValues = make([]string, len(m.form.inputs))
+	for i := range m.form.inputs {
+		m.form.initialValues[i] = m.form.inputs[i].Value()
+	}
+}
+
+func (m model) formDirty() bool {
+	for i, value := range m.form.initialValues {
+		if m.form.inputs[i].Value() != value {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *model) leaveForm() {
+	m.state = m.form.returnState
+	if m.state == stateHistory {
+		m.rebuildHistoryList()
+	}
 }
 
 func fieldForFormControl(control formControl) (int, bool) {
@@ -559,6 +588,7 @@ func (m *model) populateForm(h Host) {
 	m.form.inputs[fieldGroup].CursorEnd()
 	m.form.inputs[fieldNotes].SetValue(h.Notes)
 	m.form.inputs[fieldNotes].CursorEnd()
+	m.captureFormValues()
 }
 
 func (m *model) saveFromForm() error {

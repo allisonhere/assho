@@ -37,6 +37,7 @@ func (m model) updateHistory(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.form.selectedHost = &h
 			m.form.inputs = newFormInputs()
 			m.populateForm(h)
+			m.form.returnState = stateHistory
 			return m, m.focusInputs()
 		}
 	}

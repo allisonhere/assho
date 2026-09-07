@@ -83,6 +83,7 @@ assho list                    # print all hosts as a table
 assho connect <alias>         # connect directly, no TUI
 assho test <alias>            # test connectivity, exits 0/1
 assho export                  # print hosts as SSH config stanzas
+assho export -o FILE          # write SSH config stanzas to FILE instead of stdout
 assho completion bash         # print bash completion script
 assho completion zsh          # print zsh completion script
 assho completion fish         # print fish completion script
@@ -157,8 +158,8 @@ assho completion fish > ~/.config/fish/completions/assho.fish
 | `←` / `→` | Cycle group selection |
 | `Ctrl+T` | Test the connection and show its status |
 | `Ctrl+K` | Install public-key access for the host being edited |
-| `?` | Keybinding help |
-| `Esc` | Cancel |
+| `F1` | Keybinding help |
+| `Esc` | Cancel; confirm before discarding unsaved edits |
 
 The form responds to both terminal width and height. Terminals at least 100 columns by 28 rows open a centered modal over the dimmed dashboard, with a two-column form and contextual rail. Medium and compact terminals switch to an inset or full-screen scrolling workspace automatically. The focused control is always kept in view. Terminals smaller than 36 columns by 12 rows show a resize notice instead of overflowing.
 

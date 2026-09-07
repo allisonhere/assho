@@ -353,6 +353,77 @@ func TestCLIListOutputFormat(t *testing.T) {
 	}
 }
 
+func TestCLIExportStdout(t *testing.T) {
+	home := writeTempConfig(t, []Host{
+		{ID: "h1", Alias: "prod-web", Hostname: "10.0.0.1", User: "deploy", Port: "2222"},
+	})
+	out, err := runCLI(t, home, "export")
+	if err != nil {
+		t.Fatalf("assho export failed: %v\noutput: %q", err, out)
+	}
+	for _, want := range []string{"Host prod-web", "HostName 10.0.0.1", "User deploy", "Port 2222"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in export output, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestCLIExportOutputFile(t *testing.T) {
+	home := writeTempConfig(t, []Host{
+		{ID: "h1", Alias: "prod-web", Hostname: "10.0.0.1", User: "deploy"},
+	})
+	outPath := filepath.Join(t.TempDir(), "hosts.ssh_config")
+	out, err := runCLI(t, home, "export", "--output", outPath)
+	if err != nil {
+		t.Fatalf("assho export --output failed: %v\noutput: %q", err, out)
+	}
+	if out != "" {
+		t.Errorf("expected no stdout output when writing to file, got: %q", out)
+	}
+	written, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("failed to read output file: %v", err)
+	}
+	if !strings.Contains(string(written), "Host prod-web") {
+		t.Errorf("expected output file to contain host stanza, got:\n%s", written)
+	}
+}
+
+func TestCLIExportOutputShortFlag(t *testing.T) {
+	home := writeTempConfig(t, []Host{
+		{ID: "h1", Alias: "prod-web", Hostname: "10.0.0.1", User: "deploy"},
+	})
+	outPath := filepath.Join(t.TempDir(), "hosts.ssh_config")
+	if _, err := runCLI(t, home, "export", "-o", outPath); err != nil {
+		t.Fatalf("assho export -o failed: %v", err)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Errorf("expected output file to be created: %v", err)
+	}
+}
+
+func TestCLIExportMissingOutputValue(t *testing.T) {
+	home := writeTempConfig(t, nil)
+	out, err := runCLI(t, home, "export", "--output")
+	if err == nil {
+		t.Fatal("expected non-zero exit for missing --output value")
+	}
+	if !strings.Contains(out, "usage:") {
+		t.Errorf("expected usage message, got: %q", out)
+	}
+}
+
+func TestCLIExportUnknownFlag(t *testing.T) {
+	home := writeTempConfig(t, nil)
+	out, err := runCLI(t, home, "export", "--bogus")
+	if err == nil {
+		t.Fatal("expected non-zero exit for unknown flag")
+	}
+	if !strings.Contains(out, "unknown flag") {
+		t.Errorf("expected 'unknown flag' message, got: %q", out)
+	}
+}
+
 func TestSaveFromFormRejectsDuplicateAlias(t *testing.T) {
 	m := model{
 		rawHosts: []Host{{ID: "h1", Alias: "web"}},

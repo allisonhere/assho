@@ -12,6 +12,7 @@ import (
 )
 
 type scanDockerMsg struct {
+	hostID     string
 	hostIndex  int
 	containers []Host
 	err        error
@@ -154,9 +155,9 @@ func scanDockerContainersTrusted(h Host, index int, background bool) tea.Cmd {
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
-				return scanDockerMsg{hostIndex: index, err: fmt.Errorf("scan timed out"), background: background}
+				return scanDockerMsg{hostID: h.ID, hostIndex: index, err: fmt.Errorf("scan timed out"), background: background}
 			}
-			return scanDockerMsg{hostIndex: index, err: fmt.Errorf("scan failed: %v", err), background: background}
+			return scanDockerMsg{hostID: h.ID, hostIndex: index, err: fmt.Errorf("scan failed: %v", err), background: background}
 		}
 
 		var containers []Host
@@ -178,7 +179,7 @@ func scanDockerContainersTrusted(h Host, index int, background bool) tea.Cmd {
 				})
 			}
 		}
-		return scanDockerMsg{hostIndex: index, containers: containers, background: background}
+		return scanDockerMsg{hostID: h.ID, hostIndex: index, containers: containers, background: background}
 	}
 }
 

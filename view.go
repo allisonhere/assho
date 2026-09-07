@@ -717,7 +717,7 @@ func (m model) renderFormFooter(width int) string {
 			helpEntry("ctrl+t", "test"),
 			helpEntry("tab", "next"),
 			helpEntry("esc", "cancel"),
-			helpEntry("?", "help"),
+			helpEntry("F1", "help"),
 		}, sep)
 		if m.form.selectedHost != nil {
 			footer = helpEntry("ctrl+k", "install key") + sep + footer
@@ -727,6 +727,9 @@ func (m model) renderFormFooter(width int) string {
 }
 
 func (m model) renderFormStatus() string {
+	if m.form.discardArmed {
+		return "Discard edits? Enter: yes / Esc: no"
+	}
 	if m.form.testing {
 		return " " + m.spinner.View() + " " + testPendingStyle.Render("Testing connection...")
 	}

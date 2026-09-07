@@ -39,8 +39,9 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.form.inputs = newFormInputs()
 		m.resetForm()
 		m.buildGroupOptions("")
+		m.captureFormValues()
 		return m, m.focusInputs()
-	case "enter", "space":
+	case "enter", " ":
 		switch i := m.list.SelectedItem().(type) {
 		case groupItem:
 			for idx := range m.rawGroups {
@@ -54,10 +55,15 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if i.IsContainer {
 				return m.connectToHost(i)
 			}
-			if msg.String() == "space" {
+			if msg.String() == " " {
 				for idx, h := range m.rawHosts {
 					if h.ID == i.ID {
 						m.rawHosts[idx].Expanded = !m.rawHosts[idx].Expanded
+						if m.rawHosts[idx].Expanded && len(h.Containers) == 0 {
+							m.scanning = true
+							m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+							return m, scanDockerContainers(m.rawHosts[idx], idx, false)
+						}
 						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
 						return m, nil
 					}

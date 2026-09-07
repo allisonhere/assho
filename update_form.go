@@ -27,11 +27,24 @@ func (m model) updateFilePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.form.discardArmed && msg.String() != "ctrl+c" {
+		m.form.discardArmed = false
+		if msg.String() == "enter" {
+			m.leaveForm()
+		}
+		return m, nil
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		m.quitting = true
 		return m, tea.Quit
 	case "?":
+		if m.formControlAcceptsText(m.form.focus) {
+			return m.updateFocusedFormInput(msg)
+		}
+		m.helpOpen = true
+		return m, nil
+	case "f1":
 		m.helpOpen = true
 		return m, nil
 	case "ctrl+t":
@@ -59,14 +72,18 @@ func (m model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.form.formError = ""
 		m.form.deleteArmed = false
-		m.state = stateList
+		m.leaveForm()
 		return m, nil
 	case "esc":
 		if m.form.focus == controlDelete && m.form.deleteArmed {
 			m.form.deleteArmed = false
 			return m, nil
 		}
-		m.state = stateList
+		if m.formDirty() {
+			m.form.discardArmed = true
+			return m, nil
+		}
+		m.leaveForm()
 		m.form.testStatus = ""
 		m.form.formError = ""
 		m.form.deleteArmed = false

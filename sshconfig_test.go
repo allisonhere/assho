@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,43 @@ Host db
 	}
 	if h2.Port != "22" {
 		t.Errorf("expected default port '22', got %q", h2.Port)
+	}
+}
+
+func TestParseSSHConfigTabsAndEqualsInValue(t *testing.T) {
+	path := writeTempSSHConfig(t, "Host\tweb\n\tHostName\tweb.example.com\n\tUser\t= deploy\n\tIdentityFile ~/.ssh/key=prod\n")
+	hosts, err := parseSSHConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) != 1 {
+		t.Fatalf("expected one host, got %v", hosts)
+	}
+	h := hosts[0]
+	if h.Alias != "web" || h.Hostname != "web.example.com" || h.User != "deploy" || h.IdentityFile != "~/.ssh/key=prod" {
+		t.Fatalf("incorrectly parsed directives: %+v", h)
+	}
+}
+
+func TestParseSSHConfigIncludeCycle(t *testing.T) {
+	for _, indirect := range []bool{false, true} {
+		t.Run(fmt.Sprint(indirect), func(t *testing.T) {
+			dir := t.TempDir()
+			first := filepath.Join(dir, "config")
+			next := first
+			if indirect {
+				next = filepath.Join(dir, "included")
+				if err := os.WriteFile(next, []byte("Include "+first+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(first, []byte("Include "+next+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parseSSHConfig(first); err == nil || !strings.Contains(err.Error(), "nesting") {
+				t.Fatalf("expected include nesting error, got %v", err)
+			}
+		})
 	}
 }
 

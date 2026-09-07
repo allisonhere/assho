@@ -24,7 +24,7 @@ COMMANDS
   connect <alias>               connect directly to a host, no TUI
   test <alias>                  test SSH connectivity; exits 0 on success
   list                          print all hosts as a table
-  export                        print all hosts as SSH config stanzas
+  export [--output <file>]      print all hosts as SSH config stanzas
   completion <bash|zsh|fish>    print shell completion script
 
 OPTIONS
@@ -104,6 +104,46 @@ func fprintCLIList(w io.Writer, hosts []Host) {
 		}
 		fmt.Fprintf(w, "%-20s %-30s %-6s %-16s %s\n", h.Alias, h.Hostname, port, h.User, notes)
 	}
+}
+
+func parseExportFlags(args []string) (output string, err error) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--output", "-o":
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("usage: assho export [--output <file>]")
+			}
+			output = args[i+1]
+			i++
+		default:
+			return "", fmt.Errorf("unknown flag %q for export", args[i])
+		}
+	}
+	return output, nil
+}
+
+func cliExport(args []string) {
+	outputPath, err := parseExportFlags(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_, hosts, _, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
+		os.Exit(1)
+	}
+	if outputPath == "" {
+		fprintSSHConfig(os.Stdout, hosts)
+		return
+	}
+	f, err := os.Create(outputPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error creating output file: %v\n", err)
+		os.Exit(1)
+	}
+	defer f.Close()
+	fprintSSHConfig(f, hosts)
 }
 
 func cliList() {
@@ -215,12 +255,7 @@ func main() {
 			cliTest(os.Args[2])
 			return
 		case "export":
-			_, hosts, _, err := loadConfig()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
-				os.Exit(1)
-			}
-			fprintSSHConfig(os.Stdout, hosts)
+			cliExport(os.Args[2:])
 			return
 		case "_aliases":
 			_, hosts, _, err := loadConfig()

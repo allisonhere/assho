@@ -10,11 +10,17 @@ import (
 )
 
 // parseSSHConfig reads an SSH config file and extracts Host blocks into []Host.
-
-// parseSSHConfig reads an SSH config file and extracts Host blocks into []Host.
 // It skips wildcard patterns (e.g. Host *, Host 192.168.*) and Match blocks.
 // Include directives are followed recursively.
 func parseSSHConfig(path string) ([]Host, error) {
+	return parseSSHConfigDepth(path, 0)
+}
+
+func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
+	// Bound recursion even when a cycle uses symlinks or different path spellings.
+	if depth > 16 {
+		return nil, fmt.Errorf("ssh config include nesting exceeds 16 levels: %s", path)
+	}
 	path = expandPath(path)
 	f, err := os.Open(path)
 	if err != nil {
@@ -63,10 +69,11 @@ func parseSSHConfig(path string) ([]Host, error) {
 			}
 			matches, _ := filepath.Glob(pattern)
 			for _, p := range matches {
-				sub, subErr := parseSSHConfig(p)
-				if subErr == nil {
-					included = append(included, sub...)
+				sub, subErr := parseSSHConfigDepth(p, depth+1)
+				if subErr != nil {
+					return nil, fmt.Errorf("cannot include %s: %w", p, subErr)
 				}
+				included = append(included, sub...)
 			}
 			continue
 		}
@@ -187,17 +194,14 @@ func importSSHConfig(existing []Host) (imported []Host, skipped int, err error) 
 // splitDirective splits an SSH config line into keyword and the rest.
 func splitDirective(line string) (keyword, args string) {
 	// SSH config allows = or whitespace as separator.
-	if idx := strings.IndexByte(line, '='); idx != -1 {
-		keyword = strings.TrimSpace(line[:idx])
-		args = strings.TrimSpace(line[idx+1:])
+	line = strings.TrimSpace(line)
+	if idx := strings.IndexAny(line, " \t="); idx != -1 {
+		keyword = line[:idx]
+		args = strings.TrimSpace(line[idx:])
+		args = strings.TrimSpace(strings.TrimPrefix(args, "="))
 		return
 	}
-	parts := strings.SplitN(line, " ", 2)
-	keyword = parts[0]
-	if len(parts) > 1 {
-		args = strings.TrimSpace(parts[1])
-	}
-	return
+	return line, ""
 }
 
 // isWildcard returns true if the alias contains glob characters.

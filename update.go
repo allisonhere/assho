@@ -44,8 +44,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status.version++
 		return m, statusClearCmd(m.status.version)
 	case scanDockerMsg:
+		idx := findHostIndexByID(m.rawHosts, msg.hostID)
 		if !msg.background {
 			m.scanning = false
+		}
+		if idx < 0 {
+			return m, nil
 		}
 		if msg.err != nil {
 			m.status.message = fmt.Sprintf("Scan failed: %v", msg.err)
@@ -53,9 +57,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status.version++
 			return m, statusClearCmd(m.status.version)
 		} else {
-			if msg.hostIndex >= 0 && msg.hostIndex < len(m.rawHosts) {
-				m.rawHosts[msg.hostIndex].Containers = msg.containers
-				m.rawHosts[msg.hostIndex].Expanded = true
+			if idx >= 0 {
+				m.rawHosts[idx].Containers = msg.containers
 				m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
 			}
 		}

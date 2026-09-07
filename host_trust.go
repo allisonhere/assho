@@ -373,7 +373,7 @@ func (m model) failPendingSSHActionModel(action pendingSSHAction, err error) (mo
 			return m, nil
 		}
 		return m, func() tea.Msg {
-			return scanDockerMsg{hostIndex: action.hostIndex, background: action.background, err: err}
+			return scanDockerMsg{hostID: action.host.ID, hostIndex: action.hostIndex, background: action.background, err: err}
 		}
 	case sshActionInstallKey:
 		return m, func() tea.Msg { return keyInstallFinishedMsg{err: err} }

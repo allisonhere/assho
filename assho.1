@@ -38,13 +38,18 @@ Works with both host and container aliases.
 .B list
 Print all configured hosts as a formatted table.
 .TP
-.B export
+.B export \fR[\fB\-\-output\fR|\fB\-o\fR \fIfile\fR]
 Print all hosts as
 .BR ssh_config (5)
 stanzas suitable for appending to
 .IR ~/.ssh/config ,
 so other tools (VS Code Remote, rsync, scp) can see them.
 Containers are omitted.
+With
+.BR \-\-output / \-o ,
+write the stanzas to
+.I file
+instead of standard output.
 .TP
 .B completion \fIshell\fR
 Print a shell completion script for
@@ -289,6 +294,14 @@ Export to SSH config so VS Code Remote can see your hosts:
 .RS
 .EX
 assho export >> ~/.ssh/config
+.EE
+.RE
+.PP
+Export to a file instead of standard output:
+.PP
+.RS
+.EX
+assho export --output ~/hosts.ssh_config
 .EE
 .RE
 .PP
