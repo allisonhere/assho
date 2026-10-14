@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,9 +127,26 @@ func TestEnsureIDsAndSanitizeHostsForSave(t *testing.T) {
 		t.Fatalf("expected group IDs to be assigned, got %+v", groupsWithIDs)
 	}
 
-	sanitized := sanitizeHostsForSave(hostsWithIDs)
+	sanitized, err := sanitizeHostsForSave(hostsWithIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if sanitized[0].Password != "" || sanitized[0].PasswordRef != "" {
 		t.Fatalf("expected password data scrubbed when persistence disabled, got %+v", sanitized[0])
+	}
+}
+
+func TestSaveConfigRefusesPlaintextWhenKeychainUnavailable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("ASSHO_STORE_PASSWORD", "1")
+
+	err := saveConfig(nil, []Host{{ID: "h1", Alias: "prod", Hostname: "prod.example", Password: "secret"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "keychain") {
+		t.Fatalf("saveConfig error = %v, want keychain storage failure", err)
+	}
+	if _, statErr := os.Stat(getConfigPath()); !os.IsNotExist(statErr) {
+		t.Fatalf("config containing an unstored password was created: %v", statErr)
 	}
 }
 

@@ -42,6 +42,18 @@ type resolvedAliasTarget struct {
 	parent *Host
 }
 
+func loadHostsForCLI() ([]Host, error) {
+	_, hosts, _, err := loadConfig()
+	if err == nil {
+		return hosts, nil
+	}
+	if isKeychainLookupError(err) {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		return hosts, nil
+	}
+	return nil, err
+}
+
 func findHostByAlias(hosts []Host, alias string) *Host {
 	target, err := resolveAliasForCLITest(hosts, alias)
 	if err != nil {
@@ -128,7 +140,7 @@ func cliExport(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	_, hosts, _, err := loadConfig()
+	hosts, err := loadHostsForCLI()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
 		os.Exit(1)
@@ -147,7 +159,7 @@ func cliExport(args []string) {
 }
 
 func cliList() {
-	_, hosts, _, err := loadConfig()
+	hosts, err := loadHostsForCLI()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
 		os.Exit(1)
@@ -156,7 +168,7 @@ func cliList() {
 }
 
 func cliConnect(alias string) {
-	_, hosts, _, err := loadConfig()
+	hosts, err := loadHostsForCLI()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
 		os.Exit(1)
@@ -198,7 +210,7 @@ func cliConnect(alias string) {
 }
 
 func cliTest(alias string) {
-	_, hosts, _, err := loadConfig()
+	hosts, err := loadHostsForCLI()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading config: %v\n", err)
 		os.Exit(1)
@@ -258,7 +270,7 @@ func main() {
 			cliExport(os.Args[2:])
 			return
 		case "_aliases":
-			_, hosts, _, err := loadConfig()
+			hosts, err := loadHostsForCLI()
 			if err != nil {
 				os.Exit(1)
 			}

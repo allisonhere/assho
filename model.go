@@ -347,7 +347,7 @@ func initialModel() model {
 	// Separate keychain lookup warnings (non-fatal, shown as a timed status
 	// message) from real config errors (shown as a permanent banner).
 	var keychainWarning string
-	if loadErr != nil && strings.HasPrefix(loadErr.Error(), "keychain lookup failed:") {
+	if isKeychainLookupError(loadErr) {
 		keychainWarning = loadErr.Error()
 		loadErr = nil
 	}

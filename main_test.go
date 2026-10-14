@@ -154,6 +154,26 @@ func TestCLICompletionNoArgs(t *testing.T) {
 	}
 }
 
+func TestCLIListContinuesWhenKeychainLookupFails(t *testing.T) {
+	home := t.TempDir()
+	configDir := filepath.Join(home, ".config", "assho")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"version":3,"hosts":[{"id":"h1","alias":"prod","hostname":"prod.example","password_ref":"h1"}]}`
+	if err := os.WriteFile(filepath.Join(configDir, "hosts.json"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCLI(t, home, "list")
+	if err != nil {
+		t.Fatalf("list failed for a usable config with a keychain warning: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "prod") || !strings.Contains(out, "keychain lookup failed") {
+		t.Fatalf("list output did not contain the host and warning: %q", out)
+	}
+}
+
 func TestSaveConfigWritesVersion(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)

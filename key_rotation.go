@@ -347,6 +347,9 @@ func buildCopyIDCommand(host Host, publicKey string) (*exec.Cmd, error) {
 	if host.ProxyJump != "" {
 		args = append(args, "-o", "ProxyJump="+host.ProxyJump)
 	}
+	if host.IdentityFile != "" {
+		args = append(args, "-o", "IdentityFile="+expandPath(host.IdentityFile))
+	}
 	args = append(args, "-o", "StrictHostKeyChecking=yes")
 	args = append(args, sshTarget(host))
 	if host.Password != "" && commandExists("sshpass") {

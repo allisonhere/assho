@@ -86,6 +86,24 @@ func TestBuildCopyIDCommandKeepsPasswordOutOfArguments(t *testing.T) {
 	}
 }
 
+func TestBuildCopyIDCommandUsesConfiguredIdentity(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, dir, "ssh-copy-id")
+	t.Setenv("PATH", dir)
+	public := writeTestKey(t, dir, "rotation.pub")
+	identity := filepath.Join(dir, "old-identity")
+	host := Host{Hostname: "server.example", IdentityFile: identity}
+
+	cmd, err := buildCopyIDCommand(host, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(cmd.Args, " ")
+	if !strings.Contains(joined, "IdentityFile="+identity) {
+		t.Fatalf("command %q does not use configured identity %q", joined, identity)
+	}
+}
+
 func TestRotationJournalPermissionsAndResume(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	run := &rotationRun{

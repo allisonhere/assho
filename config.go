@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -228,7 +229,7 @@ func lookupPasswordSecret(ref string) (string, error) {
 
 // --- Host/Group Helpers ---
 
-func sanitizeHostsForSave(hosts []Host) []Host {
+func sanitizeHostsForSave(hosts []Host) ([]Host, error) {
 	sanitized := make([]Host, len(hosts))
 	for i, h := range hosts {
 		sanitized[i] = h
@@ -236,17 +237,21 @@ func sanitizeHostsForSave(hosts []Host) []Host {
 			sanitized[i].Password = ""
 			sanitized[i].PasswordRef = ""
 		} else if sanitized[i].Password != "" {
-			// Prefer keychain storage; fall back to plaintext if unavailable.
-			if err := storePasswordSecret(sanitized[i].ID, sanitized[i].Password); err == nil {
-				sanitized[i].PasswordRef = sanitized[i].ID
-				sanitized[i].Password = ""
+			if err := storePasswordSecret(sanitized[i].ID, sanitized[i].Password); err != nil {
+				return nil, fmt.Errorf("keychain storage failed for %q: %w", sanitized[i].Alias, err)
 			}
+			sanitized[i].PasswordRef = sanitized[i].ID
+			sanitized[i].Password = ""
 		}
 		if len(h.Containers) > 0 {
-			sanitized[i].Containers = sanitizeHostsForSave(h.Containers)
+			var err error
+			sanitized[i].Containers, err = sanitizeHostsForSave(h.Containers)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	return sanitized
+	return sanitized, nil
 }
 
 func ensureHostIDs(hosts []Host) ([]Host, bool) {
@@ -309,6 +314,19 @@ type configFile struct {
 	History []HistoryEntry `json:"history,omitempty"`
 }
 
+type keychainLookupError struct {
+	warnings []string
+}
+
+func (e *keychainLookupError) Error() string {
+	return "keychain lookup failed: " + strings.Join(e.warnings, "; ")
+}
+
+func isKeychainLookupError(err error) bool {
+	var target *keychainLookupError
+	return errors.As(err, &target)
+}
+
 func loadConfig() ([]Group, []Host, []HistoryEntry, error) {
 	path := getConfigPath()
 	f, err := os.Open(path)
@@ -335,7 +353,7 @@ func loadConfig() ([]Group, []Host, []HistoryEntry, error) {
 	hydratedHosts, hydrateWarnings := hydrateHostPasswords(cfg.Hosts)
 	var hydrateErr error
 	if len(hydrateWarnings) > 0 {
-		hydrateErr = fmt.Errorf("keychain lookup failed: %s", strings.Join(hydrateWarnings, "; "))
+		hydrateErr = &keychainLookupError{warnings: hydrateWarnings}
 	}
 	return cfg.Groups, hydratedHosts, cfg.History, hydrateErr
 }
@@ -346,12 +364,18 @@ func saveConfig(groups []Group, hosts []Host, history []HistoryEntry) error {
 		return err
 	}
 	tmpPath := path + ".tmp"
-	f, err := os.Create(tmpPath)
+	sanitizedHosts, err := sanitizeHostsForSave(hosts)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	sanitizedHosts := sanitizeHostsForSave(hosts)
+	if err := f.Chmod(0600); err != nil {
+		return err
+	}
 	cfg := configFile{
 		Version: configVersion,
 		Groups:  groups,

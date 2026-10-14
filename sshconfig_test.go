@@ -131,6 +131,35 @@ Host real-host
 	}
 }
 
+func TestParseSSHConfigAppliesWildcardDefaultsInOpenSSHOrder(t *testing.T) {
+	path := writeTempSSHConfig(t, `
+Host explicit-first
+    User deploy
+    User ignored
+
+Host *
+    User fallback
+    Port 2222
+
+Host default-first
+    Port 2200
+`)
+	hosts, err := parseSSHConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAlias := make(map[string]Host, len(hosts))
+	for _, host := range hosts {
+		byAlias[host.Alias] = host
+	}
+	if got := byAlias["explicit-first"]; got.User != "deploy" || got.Port != "2222" {
+		t.Fatalf("explicit-first resolved to %+v", got)
+	}
+	if got := byAlias["default-first"]; got.User != "fallback" || got.Port != "2222" {
+		t.Fatalf("default-first resolved to %+v", got)
+	}
+}
+
 func TestParseSSHConfigMultiAlias(t *testing.T) {
 	config := `
 Host foo bar

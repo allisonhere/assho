@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -29,7 +30,7 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 	defer f.Close()
 
 	type hostBlock struct {
-		aliases  []string
+		patterns []string
 		hostname string
 		user     string
 		port     string
@@ -96,18 +97,7 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 			}
 			inMatch = false
 
-			aliases := strings.Fields(args)
-			// Filter out wildcard aliases.
-			var clean []string
-			for _, a := range aliases {
-				if !isWildcard(a) {
-					clean = append(clean, a)
-				}
-			}
-			if len(clean) == 0 {
-				continue // All aliases were wildcards; skip this block.
-			}
-			current = &hostBlock{aliases: clean}
+			current = &hostBlock{patterns: strings.Fields(args)}
 			continue
 		}
 
@@ -117,13 +107,21 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 
 		switch keyword {
 		case "hostname":
-			current.hostname = args
+			if current.hostname == "" {
+				current.hostname = args
+			}
 		case "user":
-			current.user = args
+			if current.user == "" {
+				current.user = args
+			}
 		case "port":
-			current.port = args
+			if current.port == "" {
+				current.port = args
+			}
 		case "identityfile":
-			current.identity = args
+			if current.identity == "" {
+				current.identity = args
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -134,29 +132,65 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 		blocks = append(blocks, *current)
 	}
 
-	// Convert blocks to Host entries — one per alias.
-	var hosts []Host
-	for _, b := range blocks {
-		for _, alias := range b.aliases {
-			h := Host{
-				ID:           newHostID(),
-				Alias:        alias,
-				Hostname:     b.hostname,
-				User:         b.user,
-				Port:         b.port,
-				IdentityFile: b.identity,
+	// Collect concrete aliases in declaration order, then resolve their values
+	// using OpenSSH's first-obtained-value rule across all matching Host blocks.
+	var aliases []string
+	for _, block := range blocks {
+		for _, pattern := range block.patterns {
+			if strings.HasPrefix(pattern, "!") || isWildcard(pattern) {
+				continue
 			}
-			// Default hostname to alias if not set.
-			if h.Hostname == "" {
-				h.Hostname = alias
-			}
-			if h.Port == "" {
-				h.Port = "22"
-			}
-			hosts = append(hosts, h)
+			aliases = append(aliases, pattern)
 		}
 	}
+
+	var hosts []Host
+	for _, alias := range aliases {
+		h := Host{ID: newHostID(), Alias: alias}
+		for _, block := range blocks {
+			if !hostBlockMatches(block.patterns, alias) {
+				continue
+			}
+			if h.Hostname == "" {
+				h.Hostname = block.hostname
+			}
+			if h.User == "" {
+				h.User = block.user
+			}
+			if h.Port == "" {
+				h.Port = block.port
+			}
+			if h.IdentityFile == "" {
+				h.IdentityFile = block.identity
+			}
+		}
+		if h.Hostname == "" {
+			h.Hostname = alias
+		}
+		if h.Port == "" {
+			h.Port = "22"
+		}
+		hosts = append(hosts, h)
+	}
 	return append(included, hosts...), nil
+}
+
+func hostBlockMatches(patterns []string, alias string) bool {
+	matched := false
+	alias = strings.ToLower(alias)
+	for _, patternValue := range patterns {
+		negated := strings.HasPrefix(patternValue, "!")
+		patternValue = strings.TrimPrefix(patternValue, "!")
+		ok, err := path.Match(strings.ToLower(patternValue), alias)
+		if err != nil || !ok {
+			continue
+		}
+		if negated {
+			return false
+		}
+		matched = true
+	}
+	return matched
 }
 
 // importSSHConfig parses ~/.ssh/config and returns only hosts whose alias
