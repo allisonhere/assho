@@ -2,8 +2,7 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*' # Trigger on any tag starting with v (e.g., v0.1.0)
+    branches: [release/v0.3.0]
 
 permissions:
   contents: write
@@ -31,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: 835843b67246b0e403077d30ef871446e86135dc
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -48,7 +49,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p build
-          go build -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" -o build/${{ matrix.output_name }} .
+          go build -ldflags="-s -w -X main.version=v0.3.0" -o build/${{ matrix.output_name }} .
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -62,6 +63,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: 835843b67246b0e403077d30ef871446e86135dc
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -72,7 +75,7 @@ jobs:
 
       - name: Extract release notes
         run: |
-          awk -v version="${GITHUB_REF_NAME}" '
+          awk -v version="v0.3.0" '
             $0 ~ "^## " version " " { capture = 1; next }
             capture && /^## / { exit }
             capture { print }
@@ -82,5 +85,8 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v0.3.0
+          target_commitish: 835843b67246b0e403077d30ef871446e86135dc
+          fail_on_unmatched_files: true
           files: dist/*
           body_path: release-notes.md
