@@ -167,16 +167,20 @@ func renderListHelp(selected list.Item) string {
 		} else {
 			contextEntries = []string{
 				helpEntry("enter", "connect"),
+				helpEntry("space", "containers"),
+				helpEntry("ctrl+t", "check SSH"),
 				helpEntry("e", "edit"),
 				helpEntry("c", "duplicate"),
 				helpEntry("d", "delete"),
 				helpEntry("p", "pin"),
-				helpEntry("space", "expand"),
 				helpEntry("ctrl+d", "scan"),
 				helpEntry("⇧↑↓", "move"),
 			}
 		}
 	case groupItem:
+		if item.ID == "__pinned__" {
+			break
+		}
 		contextEntries = []string{
 			helpEntry("enter", "toggle"),
 			helpEntry("r", "rename"),
@@ -206,29 +210,11 @@ func renderListHelp(selected list.Item) string {
 	return line1 + "\n" + line2
 }
 
-func renderFormHelp() string {
-	entries := []string{
-		helpEntry("ctrl+s", "save"),
-		helpEntry("tab", "next"),
-		helpEntry("enter", "activate"),
-		helpEntry("ctrl+t", "test conn"),
-		helpEntry("ctrl+k", "install key"),
-		helpEntry("pick", "key file"),
-		helpEntry("←→", "group"),
-		helpEntry("?", "help"),
-		helpEntry("esc", "cancel"),
-	}
-	sep := helpSepStyle.Render(" | ")
-	return helpBarStyle.Render(strings.Join(entries, sep))
-}
-
 func renderHistoryHelp() string {
 	entries := []string{
 		helpEntry("enter", "conn"),
 		helpEntry("e", "edit"),
-		helpEntry("h", "back"),
-		helpEntry("esc", "back"),
-		helpEntry("q", "quit"),
+		helpEntry("h/esc/q", "back"),
 	}
 	sep := helpSepStyle.Render(" | ")
 	return helpBarStyle.Render(strings.Join(entries, sep))

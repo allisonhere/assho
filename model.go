@@ -77,31 +77,34 @@ const (
 )
 
 type model struct {
-	list        list.Model
-	rawGroups   []Group
-	rawHosts    []Host // Source of truth for tree structure
-	form        formState
-	groupPrompt groupPromptState
-	filepicker  filepicker.Model
-	spinner     spinner.Model
-	state       state
-	err         error
-	quitting    bool
-	sshToRun    *Host // If set, will exec ssh on quit
-	scanning    bool  // true while Docker scan in progress
-	width       int   // terminal width
-	height      int   // terminal height
-	listDelete  listDeleteState
-	status      statusState
-	history     []HistoryEntry
-	historyList list.Model
-	about       aboutState
-	helpOpen    bool
-	headerFrame int
-	pickerUse   filePickerPurpose
-	keyInstall  keyInstallState
-	rotation    rotationState
-	hostTrust   hostTrustState
+	list         list.Model
+	rawGroups    []Group
+	rawHosts     []Host // Source of truth for tree structure
+	form         formState
+	groupPrompt  groupPromptState
+	filepicker   filepicker.Model
+	spinner      spinner.Model
+	state        state
+	err          error
+	quitting     bool
+	sshToRun     *Host // If set, will exec ssh on quit
+	firstLaunch  bool
+	checkingHost string
+	scanPending  map[string]bool
+	scanning     bool // true while Docker scan in progress
+	width        int  // terminal width
+	height       int  // terminal height
+	listDelete   listDeleteState
+	status       statusState
+	history      []HistoryEntry
+	historyList  list.Model
+	about        aboutState
+	helpOpen     bool
+	headerFrame  int
+	pickerUse    filePickerPurpose
+	keyInstall   keyInstallState
+	rotation     rotationState
+	hostTrust    hostTrustState
 }
 
 type formState struct {
@@ -211,6 +214,7 @@ func flattenHostsImpl(groups []Group, hosts []Host, respectExpand bool) []list.I
 				for j := range h.Containers {
 					c := h.Containers[j]
 					c.ParentID = h.ID
+					c.ParentAlias, c.ParentHostname = h.Alias, h.Hostname
 					c.ListIndent = 2
 					items = append(items, c)
 				}
@@ -220,7 +224,7 @@ func flattenHostsImpl(groups []Group, hosts []Host, respectExpand bool) []list.I
 
 	// Ungrouped hosts.
 	for i := range hosts {
-		if hosts[i].GroupID != "" {
+		if hosts[i].GroupID != "" || (!respectExpand && hosts[i].Pinned) {
 			continue
 		}
 		h := hosts[i]
@@ -230,6 +234,7 @@ func flattenHostsImpl(groups []Group, hosts []Host, respectExpand bool) []list.I
 			for j := range h.Containers {
 				c := h.Containers[j]
 				c.ParentID = h.ID
+				c.ParentAlias, c.ParentHostname = h.Alias, h.Hostname
 				c.ListIndent = 1
 				items = append(items, c)
 			}
@@ -250,7 +255,7 @@ func flattenHostsImpl(groups []Group, hosts []Host, respectExpand bool) []list.I
 			continue
 		}
 		for j := range hosts {
-			if hosts[j].GroupID != g.ID {
+			if hosts[j].GroupID != g.ID || (!respectExpand && hosts[j].Pinned) {
 				continue
 			}
 			h := hosts[j]
@@ -260,6 +265,7 @@ func flattenHostsImpl(groups []Group, hosts []Host, respectExpand bool) []list.I
 				for k := range h.Containers {
 					c := h.Containers[k]
 					c.ParentID = h.ID
+					c.ParentAlias, c.ParentHostname = h.Alias, h.Hostname
 					c.ListIndent = 2
 					items = append(items, c)
 				}
@@ -329,6 +335,7 @@ func newFormState(inputs []textinput.Model) formState {
 }
 
 func initialModel() model {
+	_, statErr := os.Stat(getConfigPath())
 	groups, hosts, history, loadErr := loadConfig()
 	var hostsUpdated bool
 	hosts, hostsUpdated = ensureHostIDs(hosts)
@@ -392,6 +399,7 @@ func initialModel() model {
 
 	m := model{
 		list:        l,
+		firstLaunch: os.IsNotExist(statErr),
 		rawGroups:   groups,
 		rawHosts:    hosts,
 		form:        newFormState(inputs),
@@ -475,6 +483,8 @@ func (m *model) focusInputs() tea.Cmd {
 }
 
 func (m *model) resetForm() {
+	m.form.testStatus = ""
+	m.form.testing = false
 	m.form.returnState = stateList
 	m.form.discardArmed = false
 	m.form.focus = controlAlias
@@ -634,11 +644,12 @@ func (m *model) saveFromForm() error {
 	if !m.form.groupCustom {
 		if len(m.form.groupOptions) > 0 {
 			selected := m.form.groupOptions[m.form.groupIndex]
-			if selected == "(none)" {
+			switch selected {
+			case "(none)":
 				groupName = ""
-			} else if selected == "+ New group..." {
+			case "+ New group...":
 				return fmt.Errorf("new group selected but name not provided")
-			} else {
+			default:
 				groupName = selected
 			}
 		} else {
@@ -667,6 +678,11 @@ func (m *model) saveFromForm() error {
 			if h.ID == m.form.selectedHost.ID {
 				// Preserve containers/expanded/pinned state
 				newHost.ID = h.ID
+				// An unavailable keychain leaves the field blank. Keep its reference
+				// unless the user actually cleared a previously loaded password.
+				if h.Password == "" && newHost.Password == "" {
+					newHost.PasswordRef = h.PasswordRef
+				}
 				newHost.Containers = h.Containers
 				newHost.Expanded = h.Expanded
 				newHost.Pinned = h.Pinned
@@ -679,7 +695,7 @@ func (m *model) saveFromForm() error {
 		m.rawHosts = append(m.rawHosts, newHost)
 	}
 
-	m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+	m.revealHost(newHost)
 	if err := m.save(); err != nil {
 		m.restoreSnapshot(snapshot)
 		return fmt.Errorf("failed to save changes: %w", err)
@@ -688,7 +704,14 @@ func (m *model) saveFromForm() error {
 }
 
 func (m *model) save() error {
-	return saveConfig(m.rawGroups, m.rawHosts, m.history)
+	if m.err != nil {
+		return fmt.Errorf("resolve the config error and reopen Assho before saving: %w", m.err)
+	}
+	err := saveConfig(m.rawGroups, m.rawHosts, m.history)
+	if err == nil {
+		m.firstLaunch = false
+	}
+	return err
 }
 
 func (m *model) refreshDelegate() {
@@ -700,7 +723,9 @@ func (m *model) rebuildHistoryList() {
 	for i := range m.rawHosts {
 		hostByID[m.rawHosts[i].ID] = &m.rawHosts[i]
 		for j := range m.rawHosts[i].Containers {
-			hostByID[m.rawHosts[i].Containers[j].ID] = &m.rawHosts[i].Containers[j]
+			child := &m.rawHosts[i].Containers[j]
+			child.ParentID = m.rawHosts[i].ID
+			hostByID[child.ID] = child
 		}
 	}
 
@@ -788,7 +813,7 @@ func (m *model) deleteGroupByID(groupID string) error {
 			m.rawHosts[i].GroupID = ""
 		}
 	}
-	m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+	m.refreshList()
 	if err := m.save(); err != nil {
 		m.restoreSnapshot(snapshot)
 		return err
@@ -829,7 +854,7 @@ func (m *model) moveItem(direction int) string {
 		}
 		snapshot := m.snapshot()
 		m.rawGroups[idx], m.rawGroups[newIdx] = m.rawGroups[newIdx], m.rawGroups[idx]
-		m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+		m.refreshList()
 		if err := m.save(); err != nil {
 			m.restoreSnapshot(snapshot)
 			return fmt.Sprintf("Failed to reorder: %v", err)
@@ -871,7 +896,7 @@ func (m *model) moveItem(direction int) string {
 
 		snapshot := m.snapshot()
 		m.rawHosts[idx], m.rawHosts[neighborIdx] = m.rawHosts[neighborIdx], m.rawHosts[idx]
-		m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+		m.refreshList()
 		if err := m.save(); err != nil {
 			m.restoreSnapshot(snapshot)
 			return fmt.Sprintf("Failed to reorder: %v", err)
@@ -883,9 +908,49 @@ func (m *model) moveItem(direction int) string {
 	return ""
 }
 
+func (m *model) revealHost(h Host) {
+	parent := h
+	if h.IsContainer {
+		if i := findHostIndexByID(m.rawHosts, h.ParentID); i >= 0 {
+			m.rawHosts[i].Expanded = true
+			parent = m.rawHosts[i]
+		}
+	}
+	if i := findGroupIndexByID(m.rawGroups, parent.GroupID); i >= 0 && !parent.Pinned {
+		m.rawGroups[i].Expanded = true
+	}
+	m.list.ResetFilter()
+	m.refreshList()
+	m.reselectItem(h.ID, false)
+}
+
+// Refresh against the current query before restoring the cursor. SetItems
+// clears Bubbles' filtered rows until its returned command is applied.
+func (m *model) refreshList() {
+	selected := m.list.SelectedItem()
+	index := m.list.Index()
+	if m.list.FilterState() == list.Unfiltered {
+		m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+	} else {
+		cmd := m.list.SetItems(flattenAll(m.rawGroups, m.rawHosts))
+		m.list, _ = m.list.Update(cmd())
+		m.list.SetHeight(m.list.Height())
+	}
+	m.list.Select(max(0, min(index, len(m.list.VisibleItems())-1)))
+	switch item := selected.(type) {
+	case Host:
+		if item.IsContainer {
+			m.reselectItem(item.ParentID, false)
+		}
+		m.reselectItem(item.ID, false)
+	case groupItem:
+		m.reselectItem(item.ID, true)
+	}
+}
+
 // reselectItem finds an item by ID in the flat list and selects it.
 func (m *model) reselectItem(id string, isGroup bool) {
-	for i, it := range m.list.Items() {
+	for i, it := range m.list.VisibleItems() {
 		if isGroup {
 			if g, ok := it.(groupItem); ok && g.ID == id {
 				m.list.Select(i)
@@ -942,6 +1007,6 @@ func (m *model) restoreSnapshot(snapshot modelSnapshot) {
 	m.rawGroups = snapshot.rawGroups
 	m.rawHosts = snapshot.rawHosts
 	m.history = snapshot.history
-	m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+	m.refreshList()
 	m.rebuildHistoryList()
 }

@@ -51,11 +51,11 @@ func (d hostDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 		}
 		desc := fmt.Sprintf("%d %s", g.HostCount, hostWord)
 		if isSelected {
-			fmt.Fprintf(w, "%s", itemSelectedTitle.Render(strings.TrimLeft(icon+title, " ")))
-			fmt.Fprintf(w, "\n%s", itemSelectedDesc.Render("  "+desc))
+			_, _ = fmt.Fprintf(w, "%s", itemSelectedTitle.Render(strings.TrimLeft(icon+title, " ")))
+			_, _ = fmt.Fprintf(w, "\n%s", itemSelectedDesc.Render("  "+desc))
 		} else {
-			fmt.Fprintf(w, "%s", itemNormalTitle.Render(strings.TrimLeft(icon+title, " ")))
-			fmt.Fprintf(w, "\n%s", itemNormalDesc.Render("  "+desc))
+			_, _ = fmt.Fprintf(w, "%s", itemNormalTitle.Render(strings.TrimLeft(icon+title, " ")))
+			_, _ = fmt.Fprintf(w, "\n%s", itemNormalDesc.Render("  "+desc))
 		}
 		return
 	}
@@ -73,6 +73,9 @@ func (d hostDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 		icon = "📦 "
 		title = h.Alias
 		desc = fmt.Sprintf("container %s", h.Hostname)
+		if h.ParentAlias != "" {
+			desc = "on " + h.ParentAlias + " · " + h.ParentHostname
+		}
 	} else {
 		if h.Expanded {
 			icon = "▼ "
@@ -115,10 +118,10 @@ func (d hostDelegate) Render(w io.Writer, m list.Model, index int, listItem list
 	}
 
 	if isSelected {
-		fmt.Fprintf(w, "%s", itemSelectedTitle.Render(indent+icon+title))
-		fmt.Fprintf(w, "\n%s", itemSelectedDesc.Render(indent+"  "+desc))
+		_, _ = fmt.Fprintf(w, "%s", itemSelectedTitle.Render(indent+icon+title))
+		_, _ = fmt.Fprintf(w, "\n%s", itemSelectedDesc.Render(indent+"  "+desc))
 	} else {
-		fmt.Fprintf(w, "%s", itemNormalTitle.Render(indent+icon+title))
-		fmt.Fprintf(w, "\n%s", itemNormalDesc.Render(indent+"  "+desc))
+		_, _ = fmt.Fprintf(w, "%s", itemNormalTitle.Render(indent+icon+title))
+		_, _ = fmt.Fprintf(w, "\n%s", itemNormalDesc.Render(indent+"  "+desc))
 	}
 }

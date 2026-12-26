@@ -81,6 +81,7 @@ type rotationHostResult struct {
 	HostID         string             `json:"host_id"`
 	Alias          string             `json:"alias"`
 	Target         string             `json:"target"`
+	Port           string             `json:"port,omitempty"`
 	Status         rotationHostStatus `json:"status"`
 	Stage          rotationStage      `json:"stage"`
 	Error          string             `json:"error,omitempty"`
@@ -122,6 +123,7 @@ type rotationStepMsg struct {
 	backupPath     string
 	err            error
 	rollbackTried  bool
+	rollbackErr    error
 }
 
 type rotationKeyReadyMsg struct {
@@ -341,7 +343,7 @@ func buildCopyIDCommand(host Host, publicKey string) (*exec.Cmd, error) {
 		}
 		args = append(args, "-i", expandPath(publicKey))
 	}
-	if host.Port != "" && host.Port != "22" {
+	if host.Port != "" {
 		args = append(args, "-p", host.Port)
 	}
 	if host.ProxyJump != "" {
@@ -360,6 +362,13 @@ func buildCopyIDCommand(host Host, publicKey string) (*exec.Cmd, error) {
 	return exec.Command("ssh-copy-id", args...), nil
 }
 
+func rotationPort(host Host) string {
+	if host.Port == "" {
+		return "22"
+	}
+	return host.Port
+}
+
 func sshTarget(host Host) string {
 	if host.User == "" {
 		return host.Hostname
@@ -369,12 +378,15 @@ func sshTarget(host Host) string {
 
 func (m model) openRotation() (tea.Model, tea.Cmd) {
 	selected := make(map[string]bool)
-	incomplete, _ := newestIncompleteRotation()
+	incomplete, loadErr := newestIncompleteRotation()
 	input := textinput.New()
 	input.Prompt = "Private key path  "
 	input.SetValue(defaultRotationKeyPath())
 	input.CursorEnd()
 	m.rotation = rotationState{phase: rotationSelectHosts, selected: selected, pathInput: input, resumeRun: incomplete}
+	if loadErr != nil {
+		m.rotation.errorText = "Cannot read rotation journal: " + loadErr.Error()
+	}
 	m.state = stateRotation
 	return m, nil
 }
@@ -454,7 +466,31 @@ func (m model) updateRotation(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "r":
 		if m.rotation.phase == rotationSelectHosts && m.rotation.resumeRun != nil {
-			m.rotation.run = m.rotation.resumeRun
+			run := m.rotation.resumeRun
+			if run.Current < 0 || run.Current > len(run.Hosts) {
+				m.rotation.errorText = "Invalid journal position"
+				return m, nil
+			}
+			if run.NewFingerprint != "" {
+				fingerprint, err := publicKeyFingerprint(run.NewPublicKey)
+				if err != nil || fingerprint != run.NewFingerprint {
+					m.rotation.errorText = "Cannot resume: replacement public key missing or changed."
+					return m, nil
+				}
+			}
+			// A crash can occur on either side of the config write.
+			if run.Current < len(run.Hosts) {
+				result := &run.Hosts[run.Current]
+				if result.Stage == stageUpdate {
+					idx := findHostIndexByID(m.rawHosts, result.HostID)
+					if idx >= 0 && m.rawHosts[idx].IdentityFile == run.NewIdentity {
+						result.Stage = stageRemove
+					} else {
+						result.Stage = stageVerify
+					}
+				}
+			}
+			m.rotation.run = run
 			m.rotation.phase = rotationRunning
 			return m.startOrResumeRotation()
 		}
@@ -531,7 +567,7 @@ func (m model) updateRotation(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			results := make([]rotationHostResult, 0, countSelected(m.rotation.selected))
 			for _, host := range hosts {
 				if m.rotation.selected[host.ID] {
-					results = append(results, rotationHostResult{HostID: host.ID, Alias: host.Alias, Target: sshTarget(host), Status: rotationPending, Stage: stagePreflight})
+					results = append(results, rotationHostResult{HostID: host.ID, Alias: host.Alias, Target: sshTarget(host), Port: rotationPort(host), Status: rotationPending, Stage: stagePreflight})
 					results[len(results)-1].OldIdentity = host.IdentityFile
 				}
 			}
@@ -616,7 +652,9 @@ func (m model) startOrResumeRotation() (tea.Model, tea.Cmd) {
 	if run.Hosts[run.Current].Stage == "" {
 		run.Hosts[run.Current].Stage = stagePreflight
 	}
-	_ = saveRotationRun(run)
+	if !m.checkpointRotation() {
+		return m, nil
+	}
 	return m, m.rotationCommand(run.Current, run.Hosts[run.Current].Stage)
 }
 
@@ -632,9 +670,18 @@ func (m model) rotationCommand(index int, stage rotationStage) tea.Cmd {
 		}
 	}
 	host := m.rawHosts[hostIndex]
-	if stage == stageRemove {
-		host.IdentityFile = run.Hosts[index].OldIdentity
+	result := run.Hosts[index]
+	expected := result.OldIdentity
+	if stage == stageRemove || stage == stageFinal {
+		expected = run.NewIdentity
 	}
+	portChanged := result.Port != "" && result.Port != rotationPort(host)
+	if portChanged || (result.Target != "" && (result.Target != sshTarget(host) || host.IdentityFile != expected)) {
+		return func() tea.Msg {
+			return rotationStepMsg{hostIndex: index, stage: stage, err: errors.New("rotation target changed since confirmation"), rollbackTried: true}
+		}
+	}
+
 	if stage != stageUpdate {
 		return checkHostTrustCmd(pendingSSHAction{
 			kind:          sshActionRotation,
@@ -659,9 +706,7 @@ func (m model) rotationCommandTrusted(index int, stage rotationStage) tea.Cmd {
 		}
 	}
 	host := m.rawHosts[hostIndex]
-	if stage == stageRemove {
-		host.IdentityFile = run.Hosts[index].OldIdentity
-	}
+
 	switch stage {
 	case stageInstall:
 		cmd, err := buildCopyIDCommand(host, run.NewPublicKey)
@@ -698,7 +743,10 @@ func executeRotationStage(host Host, run *rotationRun, index int, stage rotation
 				msg.err = errors.New("replacement key is the same as the configured key")
 				return msg
 			}
-			msg.oldFingerprint, _ = publicKeyFingerprint(oldPublic)
+			msg.oldFingerprint, msg.err = publicKeyFingerprint(oldPublic)
+			if msg.err != nil {
+				return msg
+			}
 		}
 		present, _, err := remoteKeyAction(host, newType, newBlob, "check", run.ID)
 		if err != nil {
@@ -709,19 +757,29 @@ func executeRotationStage(host Host, run *rotationRun, index int, stage rotation
 	case stageVerify, stageFinal:
 		msg.err = verifyWithIdentity(host, run.NewIdentity)
 		if msg.err != nil && stage == stageVerify && !run.Hosts[index].NewPreexisting {
-			newType, newBlob, parseErr := readPublicKey(run.NewPublicKey)
-			if parseErr == nil {
-				_, _, _ = remoteKeyAction(host, newType, newBlob, "remove", run.ID+"-rollback")
-			}
+			return rollbackReplacement(host, run, msg)
 		}
 	case stageRemove:
-		if host.IdentityFile == "" {
+		oldIdentity := run.Hosts[index].OldIdentity
+		if oldIdentity == "" {
 			return msg
 		}
-		oldPublic, err := publicKeyForIdentity(host.IdentityFile)
+		// On resume, the verification recorded before the config write may
+		// be stale. Require a fresh login before removing the old key.
+		if msg.err = verifyWithIdentity(host, run.NewIdentity); msg.err != nil {
+			return msg
+		}
+		oldPublic, err := publicKeyForIdentity(oldIdentity)
 		if err != nil {
 			msg.err = err
 			return msg
+		}
+		if want := run.Hosts[index].OldFingerprint; want != "" {
+			got, err := publicKeyFingerprint(oldPublic)
+			if err != nil || got != want {
+				msg.err = errors.New("old public key changed since preflight")
+				return msg
+			}
 		}
 		keyType, blob, err := readPublicKey(oldPublic)
 		if err != nil {
@@ -729,13 +787,25 @@ func executeRotationStage(host Host, run *rotationRun, index int, stage rotation
 			return msg
 		}
 		_, msg.backupPath, msg.err = remoteKeyAction(host, keyType, blob, "remove", run.ID)
+	default:
+		msg.err = fmt.Errorf("unknown rotation stage %q", stage)
 	}
+	return msg
+}
+
+func rollbackReplacement(host Host, run *rotationRun, msg rotationStepMsg) rotationStepMsg {
+	msg.rollbackTried = true
+	keyType, blob, err := readPublicKey(run.NewPublicKey)
+	if err == nil {
+		_, msg.backupPath, err = remoteKeyAction(host, keyType, blob, "remove", run.ID+"-rollback")
+	}
+	msg.rollbackErr = err
 	return msg
 }
 
 func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 	run := m.rotation.run
-	if run == nil || msg.hostIndex != run.Current || msg.hostIndex >= len(run.Hosts) {
+	if run == nil || msg.hostIndex < 0 || msg.hostIndex != run.Current || msg.hostIndex >= len(run.Hosts) {
 		return m, nil
 	}
 	result := &run.Hosts[msg.hostIndex]
@@ -744,24 +814,22 @@ func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 			hostIndex := findHostIndexByID(m.rawHosts, result.HostID)
 			if hostIndex >= 0 {
 				host := m.rawHosts[hostIndex]
-				originalErr := msg.err
-				return m, func() tea.Msg {
-					keyType, blob, parseErr := readPublicKey(run.NewPublicKey)
-					if parseErr == nil {
-						_, _, _ = remoteKeyAction(host, keyType, blob, "remove", run.ID+"-rollback")
-					}
-					return rotationStepMsg{hostIndex: msg.hostIndex, stage: msg.stage, err: originalErr, rollbackTried: true}
-				}
+				return m, func() tea.Msg { return rollbackReplacement(host, run, msg) }
 			}
 		}
+		if msg.backupPath != "" {
+			result.BackupPath = msg.backupPath
+		}
 		result.Error = msg.err.Error()
-		if msg.stage == stageRemove || msg.stage == stageFinal {
+		if msg.rollbackErr != nil {
+			result.Error = fmt.Sprintf("Rollback failed: %v (original failure: %v)", msg.rollbackErr, msg.err)
+			result.Status = rotationCleanupRequired
+		} else if msg.stage == stageRemove || msg.stage == stageFinal {
 			result.Status = rotationCleanupRequired
 		} else {
 			result.Status = rotationFailed
 		}
 		run.Current++
-		_ = saveRotationRun(run)
 		return m.startOrResumeRotation()
 	}
 	switch msg.stage {
@@ -779,7 +847,6 @@ func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 			result.Status = rotationFailed
 			result.Error = "host no longer exists in config"
 			run.Current++
-			_ = saveRotationRun(run)
 			return m.startOrResumeRotation()
 		}
 		oldIdentity := m.rawHosts[hostIndex].IdentityFile
@@ -787,17 +854,12 @@ func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 		if err := m.save(); err != nil {
 			m.rawHosts[hostIndex].IdentityFile = oldIdentity
 			configErr := fmt.Errorf("local config update failed: %w", err)
-			if !result.NewPreexisting {
+			failure := rotationStepMsg{hostIndex: msg.hostIndex, stage: stageUpdate, err: configErr}
+			if !result.NewPreexisting && oldIdentity != run.NewIdentity {
 				host := m.rawHosts[hostIndex]
-				return m, func() tea.Msg {
-					keyType, blob, parseErr := readPublicKey(run.NewPublicKey)
-					if parseErr == nil {
-						_, _, _ = remoteKeyAction(host, keyType, blob, "remove", run.ID+"-rollback")
-					}
-					return rotationStepMsg{hostIndex: msg.hostIndex, stage: stageUpdate, err: configErr, rollbackTried: true}
-				}
+				return m, func() tea.Msg { return rollbackReplacement(host, run, failure) }
 			}
-			return m.finishRotationStep(rotationStepMsg{hostIndex: msg.hostIndex, stage: stageUpdate, err: configErr, rollbackTried: true})
+			return m.finishRotationStep(failure)
 		}
 		result.Stage = stageRemove
 	case stageRemove:
@@ -808,7 +870,9 @@ func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 		result.Stage = stageFinal
 		run.Current++
 	}
-	_ = saveRotationRun(run)
+	if !m.checkpointRotation() {
+		return m, nil
+	}
 	if result.Stage == stageUpdate {
 		return m.finishRotationStep(rotationStepMsg{hostIndex: msg.hostIndex, stage: stageUpdate})
 	}
@@ -818,14 +882,27 @@ func (m model) finishRotationStep(msg rotationStepMsg) (tea.Model, tea.Cmd) {
 	return m, m.rotationCommand(msg.hostIndex, result.Stage)
 }
 
+// Never dispatch another remote step without a durable resume point.
+func (m *model) checkpointRotation() bool {
+	if err := saveRotationRun(m.rotation.run); err != nil {
+		m.rotation.phase = rotationSummary
+		m.rotation.errorText = "Rotation stopped. Cannot save journal: " + err.Error()
+		m.refreshList()
+		return false
+	}
+	return true
+}
+
 func (m model) finishRotationRun() (tea.Model, tea.Cmd) {
 	now := time.Now().UTC()
 	m.rotation.run.Complete = true
 	m.rotation.run.CompletedAt = &now
-	_ = saveRotationRun(m.rotation.run)
+	if !m.checkpointRotation() {
+		return m, nil
+	}
 	_ = pruneRotationRuns(50)
 	m.rotation.phase = rotationSummary
-	m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+	m.refreshList()
 	return m, nil
 }
 
@@ -843,9 +920,9 @@ func verifyWithIdentity(host Host, identity string) error {
 func sshArgs(host Host, identity string, strictIdentity bool) []string {
 	args := []string{"-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes"}
 	if strictIdentity {
-		args = append(args, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes")
+		args = append(args, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-o", "ControlPath=none")
 	}
-	if host.Port != "" && host.Port != "22" {
+	if host.Port != "" {
 		args = append(args, "-p", host.Port)
 	}
 	if host.ProxyJump != "" {
@@ -875,7 +952,7 @@ if [ '` + action + `' = check ]; then
 fi
 umask 077
 backup="$auth.assho-` + safeRunID(runID) + `.bak"
-cp -p "$auth" "$backup"
+if [ ! -e "$backup" ]; then cp -p "$auth" "$backup"; fi
 tmp=$(mktemp "$HOME/.ssh/.authorized_keys.assho.XXXXXX")
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 awk -v t="$key_type" -v b="$key_blob" '{drop=0; for(i=1;i<NF;i++) if($i==t && $(i+1)==b) drop=1; if(!drop) print}' "$auth" > "$tmp"
@@ -972,12 +1049,13 @@ func loadRotationRuns() ([]rotationRun, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(rotationDirectory(), entry.Name()))
 		if err != nil {
-			continue
+			return nil, err
 		}
 		var run rotationRun
-		if json.Unmarshal(data, &run) == nil {
-			runs = append(runs, run)
+		if err := json.Unmarshal(data, &run); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
 		}
+		runs = append(runs, run)
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
 	return runs, nil
@@ -1081,11 +1159,11 @@ func (m model) renderRotationView() string {
 			path = m.rotation.run.NewIdentity
 		}
 		b.WriteString(formSectionStyle.Render("Confirm staged rotation") + "\n\n")
-		b.WriteString(fmt.Sprintf("Hosts       %d\nPrivate key %s\n\n", countSelected(m.rotation.selected), path))
+		fmt.Fprintf(&b, "Hosts       %d\nPrivate key %s\n\n", countSelected(m.rotation.selected), path)
 		b.WriteString(formHintStyle.Render("For every host: preflight → install → verify → update config → backup and remove old key → verify again."))
 	case rotationRunning:
 		if m.rotation.run != nil {
-			b.WriteString(fmt.Sprintf("Run %s · %d/%d\n\n", m.rotation.run.ID, min(m.rotation.run.Current+1, len(m.rotation.run.Hosts)), len(m.rotation.run.Hosts)))
+			fmt.Fprintf(&b, "Run %s · %d/%d\n\n", m.rotation.run.ID, min(m.rotation.run.Current+1, len(m.rotation.run.Hosts)), len(m.rotation.run.Hosts))
 			for i, result := range m.rotation.run.Hosts {
 				icon := "○"
 				if result.Status == rotationWorking {
@@ -1118,7 +1196,7 @@ func (m model) renderRotationView() string {
 					failed++
 				}
 			}
-			b.WriteString(fmt.Sprintf("Complete %d   Failed %d   Cleanup required %d\n\n", complete, failed, cleanup))
+			fmt.Fprintf(&b, "Complete %d   Failed %d   Cleanup required %d\n\n", complete, failed, cleanup)
 			for _, result := range m.rotation.run.Hosts {
 				line := fmt.Sprintf("%-20s %s", result.Alias, result.Status)
 				if result.Error != "" {

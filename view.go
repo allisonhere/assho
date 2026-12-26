@@ -71,10 +71,16 @@ func (m model) View() string {
 func (m model) renderListView() string {
 	header := renderHeader(m.headerFrame, len(m.rawHosts), countContainers(m.rawHosts))
 
+	if m.width < 52 || m.height < 19 {
+		header = titleStyle.Render("Assho") + "\n"
+	}
 	var scanStatus string
 	if m.scanning {
 		scanStatus = "\n " + m.spinner.View() + " " +
 			lipgloss.NewStyle().Foreground(colorSecondary).Render("Scanning containers...") + "\n"
+	}
+	if m.checkingHost != "" {
+		scanStatus += "\n " + m.spinner.View() + " Checking SSH · " + m.checkingHost
 	}
 	var deleteStatus string
 	if m.listDelete.armed {
@@ -92,12 +98,34 @@ func (m model) renderListView() string {
 		importStatus = "\n " + style.Render(marker+" "+m.status.message) + "\n"
 	}
 
-	content := header + m.list.View() + scanStatus + deleteStatus + importStatus
-	if m.err != nil {
-		content += "\n" + testFailStyle.Render(" Config warning: "+m.err.Error())
+	body := m.list.View()
+	if m.err != nil && len(m.rawHosts) == 0 {
+		body = "Check hosts.json and reopen Assho."
+	} else if len(m.rawHosts) == 0 && len(m.rawGroups) == 0 {
+		body = "No hosts yet.\n" + helpEntry("n", "new host") + "   " + helpEntry("i", "import ~/.ssh/config")
 	}
-	help := "\n" + renderListHelp(m.list.SelectedItem())
-	return appStyle.Render(content + help)
+	status := scanStatus + deleteStatus + importStatus
+	if m.err != nil {
+		status += "\n" + testFailStyle.Render("Config warning: "+m.err.Error())
+	}
+	status = strings.Trim(status, "\n")
+	if status == "" && m.firstLaunch && !m.list.SettingFilter() {
+		status = helpEntry("i", "import SSH config") + "   " + helpEntry("n", "new host")
+		if m.width >= 65 {
+			status = "Localhost is an example.  " + status
+		}
+	}
+	if status != "" {
+		status = "\n" + status
+	}
+	help := renderListHelp(m.list.SelectedItem())
+	if m.list.SettingFilter() {
+		help = helpBarStyle.Render("enter apply   esc cancel")
+	}
+	width := max(1, m.width-4)
+	room := max(1, m.height-3-lipgloss.Height(header)-lipgloss.Height(help)-strings.Count(status, "\n")+1)
+	content := header + fitViewToBounds(body, width, room) + status + "\n" + help
+	return fitViewToBounds(appStyle.Render(fitViewToBounds(content, width, m.height)), m.width, m.height)
 }
 
 func (m model) renderAboutView() string {
@@ -147,7 +175,7 @@ func renderHelpModal() string {
 	b.WriteString(row("c", "duplicate") + sep + row("d/d", "delete") + sep + row("p", "pin/unpin") + "\n")
 	b.WriteString(row("space/→", "expand") + sep + row("←", "collapse") + sep + row("ctrl+d", "force scan") + "\n")
 	b.WriteString(row("/", "filter") + sep + row("h", "history") + sep + row("i", "import SSH config") + "\n")
-	b.WriteString(row("K", "staged key rotation") + "\n")
+	b.WriteString(row("K", "staged key rotation") + sep + row("ctrl+t", "check SSH") + "\n")
 	b.WriteString(row("g", "new group") + sep + row("r", "rename group") + sep + row("⇧↑↓", "reorder") + "\n")
 	b.WriteString(row("a", "about") + sep + row("?", "help") + sep + row("q", "quit") + "\n")
 	b.WriteString("\n")
@@ -279,7 +307,7 @@ func (m model) renderHistoryView() string {
 	title := formTitleStyle.Render("Recent Connections")
 	content := title + "\n\n" + m.historyList.View()
 	help := "\n" + renderHistoryHelp()
-	return appStyle.Render(content + help)
+	return fitViewToBounds(appStyle.Render(content+help), m.width, m.height)
 }
 
 func (m model) renderGroupPromptView() string {

@@ -58,7 +58,7 @@ func TestFormatTestStatusUnknownHostKey(t *testing.T) {
 }
 
 func TestFormatTestStatusGenericError(t *testing.T) {
-	errMsg := "Connection refused"
+	errMsg := "Unexpected SSH error"
 	msg, ok := formatTestStatus(errors.New(errMsg))
 	if ok {
 		t.Error("expected success=false for generic error")

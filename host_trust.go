@@ -125,7 +125,7 @@ func buildHostTrustCommand(host Host) (*exec.Cmd, error) {
 		"-o", "KbdInteractiveAuthentication=no",
 		"-o", "PubkeyAuthentication=no",
 	}
-	if host.Port != "" && host.Port != "22" {
+	if host.Port != "" {
 		if port, err := strconv.Atoi(host.Port); err != nil || port < 1 || port > 65535 {
 			return nil, errors.New("port must be between 1 and 65535")
 		}
@@ -147,6 +147,7 @@ func (m model) handleHostTrustCheck(msg hostTrustCheckMsg) (tea.Model, tea.Cmd) 
 	}
 	token := knownHostToken(msg.action.trustHost)
 	if msg.action.background && m.hostTrust.suppressed[token] {
+		m.endScan(msg.action.host.ID)
 		return m, nil
 	}
 	if m.hostTrust.suppressed == nil {
@@ -370,6 +371,7 @@ func (m model) failPendingSSHActionModel(action pendingSSHAction, err error) (mo
 		return m, func() tea.Msg { return testConnectionMsg{err: err} }
 	case sshActionScan:
 		if action.background {
+			m.endScan(action.host.ID)
 			return m, nil
 		}
 		return m, func() tea.Msg {

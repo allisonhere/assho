@@ -8,17 +8,50 @@ import (
 )
 
 func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if g, ok := m.list.SelectedItem().(groupItem); ok && g.ID == "__pinned__" && m.list.FilterState() != list.Filtering {
+		switch msg.String() {
+		case "d", "x", "r", "shift+up", "shift+down":
+			return m, nil
+		}
+	}
 	if m.list.FilterState() == list.Filtering {
+		before := m.list.FilterValue()
 		var cmd tea.Cmd
 		m.list, cmd = m.list.Update(msg)
+		if m.list.FilterState() == list.Filtering && before != m.list.FilterValue() {
+			m.list.ResetSelected()
+			m.refreshList()
+		}
 		// Filter cancelled — restore actual expansion state.
 		if m.list.FilterState() == list.Unfiltered {
-			m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+			m.refreshList()
 		}
 		return m, cmd
 	}
 	if m.listDelete.armed && msg.String() != "d" && msg.String() != "x" && msg.String() != "esc" {
 		m.clearListDeleteConfirm()
+	}
+	// Reveal the search result in its group so new children are visible
+	// even when their names do not match the host query.
+	if m.list.FilterState() == list.FilterApplied && !m.listDelete.armed {
+		switch msg.String() {
+		case "esc", " ", "right", "ctrl+d":
+			selected := m.list.SelectedItem()
+			switch item := selected.(type) {
+			case Host:
+				if item.IsContainer && msg.String() != "esc" {
+					break
+				}
+				m.revealHost(item)
+			case groupItem:
+				m.list.ResetFilter()
+				m.refreshList()
+				m.reselectItem(item.ID, true)
+			}
+			if msg.String() == "esc" && selected != nil {
+				return m, nil
+			}
+		}
 	}
 	switch msg.String() {
 	case "ctrl+c":
@@ -47,7 +80,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			for idx := range m.rawGroups {
 				if m.rawGroups[idx].ID == i.ID {
 					m.rawGroups[idx].Expanded = !m.rawGroups[idx].Expanded
-					m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+					m.refreshList()
 					return m, nil
 				}
 			}
@@ -60,11 +93,11 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					if h.ID == i.ID {
 						m.rawHosts[idx].Expanded = !m.rawHosts[idx].Expanded
 						if m.rawHosts[idx].Expanded && len(h.Containers) == 0 {
-							m.scanning = true
-							m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
-							return m, scanDockerContainers(m.rawHosts[idx], idx, false)
+							m.refreshList()
+							cmd := m.startScan(idx, false)
+							return m, cmd
 						}
-						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+						m.refreshList()
 						return m, nil
 					}
 				}
@@ -79,7 +112,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if m.rawGroups[idx].ID == g.ID {
 					if !m.rawGroups[idx].Expanded {
 						m.rawGroups[idx].Expanded = true
-						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+						m.refreshList()
 					}
 					return m, nil
 				}
@@ -91,11 +124,11 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					if !h.Expanded {
 						m.rawHosts[idx].Expanded = true
 						if len(h.Containers) == 0 {
-							m.scanning = true
-							m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
-							return m, scanDockerContainers(m.rawHosts[idx], idx, false)
+							m.refreshList()
+							cmd := m.startScan(idx, false)
+							return m, cmd
 						}
-						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+						m.refreshList()
 					}
 					return m, nil
 				}
@@ -107,7 +140,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if m.rawGroups[idx].ID == g.ID {
 					if m.rawGroups[idx].Expanded {
 						m.rawGroups[idx].Expanded = false
-						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+						m.refreshList()
 					}
 					return m, nil
 				}
@@ -118,7 +151,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if h.ID == i.ID {
 					if h.Expanded {
 						m.rawHosts[idx].Expanded = false
-						m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+						m.refreshList()
 					}
 					return m, nil
 				}
@@ -128,8 +161,10 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if i, ok := m.list.SelectedItem().(Host); ok && !i.IsContainer {
 			idx := findHostIndexByID(m.rawHosts, i.ID)
 			if idx != -1 {
-				m.scanning = true
-				return m, scanDockerContainers(m.rawHosts[idx], idx, false)
+				m.rawHosts[idx].Expanded = true
+				m.refreshList()
+				cmd := m.startScan(idx, false)
+				return m, cmd
 			}
 		}
 	case "e":
@@ -170,7 +205,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.clearListDeleteConfirm()
 				return m, nil
 			}
-			if i, ok := m.list.SelectedItem().(Host); ok {
+			if i, ok := m.list.SelectedItem().(Host); ok && !i.IsContainer {
 				if !m.listDelete.armed || m.listDelete.id != i.ID || m.listDelete.kind != "host" {
 					m.listDelete = listDeleteState{armed: true, id: i.ID, kind: "host", label: i.Alias}
 					return m, nil
@@ -182,7 +217,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						break
 					}
 				}
-				m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+				m.refreshList()
 				if err := m.save(); err != nil {
 					m.restoreSnapshot(snapshot)
 					m.status.message = fmt.Sprintf("Failed to save host deletion: %v", err)
@@ -199,7 +234,11 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if idx != -1 {
 				snapshot := m.snapshot()
 				m.rawHosts[idx].Pinned = !m.rawHosts[idx].Pinned
-				m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+				if i.Pinned && m.list.FilterState() == list.Unfiltered {
+					m.revealHost(m.rawHosts[idx])
+				} else {
+					m.refreshList()
+				}
 				if err := m.save(); err != nil {
 					m.restoreSnapshot(snapshot)
 					m.status.message = fmt.Sprintf("Failed to save: %v", err)
@@ -219,7 +258,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		snapshot := m.snapshot()
 		m.rawHosts = append(m.rawHosts, imported...)
-		m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+		m.refreshList()
 		if err := m.save(); err != nil {
 			m.restoreSnapshot(snapshot)
 			m.status.message = fmt.Sprintf("Imported %d hosts but failed to save: %v", len(imported), err)
@@ -231,6 +270,12 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.status.isError = false
 		m.status.version++
 		return m, statusClearCmd(m.status.version)
+	case "ctrl+t":
+		if h, ok := m.list.SelectedItem().(Host); ok && !h.IsContainer && m.checkingHost == "" {
+			m.checkingHost = h.Alias
+			return m, checkAvailability(h)
+		}
+		return m, nil
 	case "h":
 		m.rebuildHistoryList()
 		m.state = stateHistory
@@ -300,7 +345,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.list, cmd = m.list.Update(msg)
 	// Filter cleared from FilterApplied state — restore actual expansion.
 	if prevFilterState != list.Unfiltered && m.list.FilterState() == list.Unfiltered {
-		m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+		m.refreshList()
 	}
 	return m, cmd
 }

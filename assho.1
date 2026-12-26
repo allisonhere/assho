@@ -1,4 +1,4 @@
-.TH ASSHO 1 "2026-05-16" "assho 0.1.19" "General Commands Manual"
+.TH ASSHO 1 "2026-12-26" "Assho" "General Commands Manual"
 .SH NAME
 assho \- Another SSH Organizer
 .SH SYNOPSIS
@@ -12,13 +12,17 @@ assho \- Another SSH Organizer
 .SH DESCRIPTION
 .B assho
 is a terminal user interface (TUI) for managing and connecting to SSH hosts.
-It stores host profiles\(emincluding credentials, port forwarding rules, and
-jump hosts\(emin a single config file and lets you connect with a single
-keystroke.
+Assho stores host profiles, routing options, and password references in
+~/.config/assho/hosts.json. Saved passwords live in the OS keychain.
+.PP
+Press / to search, then Enter to apply the filter. On a host, press Enter
+to connect or Space to show its running Docker containers. Select a
+container and press Enter to open a shell. Press Ctrl+D on the parent
+host to retry discovery. Expanded hosts refresh every 30 seconds.
 Running
 .B assho
 with no arguments launches the interactive TUI.
-Non-interactive subcommands let you connect, test, list, and export hosts
+Subcommands let you connect, test, list, and export hosts
 from scripts or shell aliases.
 .SH COMMANDS
 .TP
@@ -26,14 +30,16 @@ from scripts or shell aliases.
 Connect directly to the host or container identified by
 .IR alias ,
 bypassing the TUI.
-Accepts container aliases; SSH tunnels through the parent host and runs
+Both connect and test accept cached container names. Host aliases take
+precedence. Ambiguous matches are rejected. For a container, connect
+uses SSH to run the following command on the parent host:
 .BR "docker exec" .
 .TP
 .B test \fIalias\fR
 Test SSH connectivity for
 .IR alias .
 Exits 0 on success, 1 on failure.
-Works with both host and container aliases.
+By default, the host key must already be known.
 .TP
 .B list
 Print all configured hosts as a formatted table.
@@ -75,16 +81,18 @@ Print a usage summary and exit.
 .SS Dashboard
 .TS
 l l.
-enter	Connect to selected host
+Enter	Connect to host or container, or toggle group
 n	New host
 e	Edit selected host
 c	Duplicate selected host
 d \fI(twice)\fR	Delete host or group
 p	Pin / unpin host
-space / \(->	Expand host (scan Docker containers)
+Space	Toggle containers or group
+\(->	Expand host or group
 \(<-	Collapse host or group
 Ctrl+D	Force re-scan Docker containers
-/	Filter / search
+Ctrl+T	Check SSH once using keys or an agent
+/	Search hosts, containers and parent hosts
 h	Recent connection history
 i	Import from ~/.ssh/config
 K	Open staged fleet key rotation
@@ -106,8 +114,8 @@ Space / Enter	Toggle agent forwarding when focused
 \(<- / \(->	Cycle group selection
 Ctrl+T	Test connection
 Ctrl+K	Install public-key access for the host being edited
-?	Keybinding reference
-Esc	Cancel
+F1	Keybinding reference
+Esc	Cancel or confirm discarding edits
 .TE
 .PP
 Terminals at least 100 columns by 28 rows open the form in a centered modal
@@ -123,7 +131,9 @@ Before removal, Assho backs up the standard ~/.ssh/authorized_keys file and
 performs a final replacement-key verification afterward. Failures are isolated
 to the affected host.
 .PP
-Incomplete runs can be resumed from journals in
+Press K, then r to resume an interrupted run. Completed, failed, and
+cleanup-required hosts are skipped. Review cleanup warnings before retrying.
+Assho stops if it cannot save progress. Journals are stored in
 ~/.config/assho/rotation-runs/. The directory is mode 0700 and journal files
 are mode 0600. Journals do not contain passwords or private-key contents.
 Assho manages only the standard ~/.ssh/authorized_keys path; alternate
@@ -133,7 +143,11 @@ active, ssh-add is used once; without an agent, the selected identity is used
 directly and must pass strict verification before destructive steps. sshpass is
 optional.
 .SS Server Host-Key Trust
-Before TUI SSH actions, Assho checks the server against the standard user and
+The dashboard Ctrl+T check uses strict batch mode with keys or an agent.
+It skips saved passwords and opens no enrollment prompt. Use Enter to
+review an unknown host interactively.
+.PP
+For interactive connections, Assho checks the server against the standard user and
 system known-hosts files. Unknown servers pause the action and open a reviewed
 enrollment flow. OpenSSH displays the SHA256 fingerprint and writes an approved
 entry to ~/.ssh/known_hosts. Compare the fingerprint with the server console or
@@ -143,7 +157,7 @@ automatically.
 .TS
 l l.
 Enter	Connect
-e	Edit host
+e	Edit a saved host
 h / Esc / q	Back to dashboard
 .TE
 .SH FORM FIELDS
@@ -242,6 +256,7 @@ eval "$(assho completion zsh)"
 .PP
 .RS
 .EX
+mkdir -p ~/.config/fish/completions
 assho completion fish > ~/.config/fish/completions/assho.fish
 .EE
 .RE
@@ -257,8 +272,8 @@ to disable password persistence to the OS keychain.
 .B ASSHO_INSECURE_TEST
 Development only. Set to
 .B 1
-to bypass host key verification during connection tests
-.RB ( assho\ test ).
+to bypass host key verification for assho test and the form connection test.
+The dashboard Ctrl+T check always uses strict verification.
 .SH FILES
 .TP
 .I ~/.config/assho/hosts.json
@@ -266,12 +281,9 @@ Host profiles, groups, and connection history.
 Written with mode 0600.
 .TP
 .I ~/.ssh/config
-Read by
-.B assho import
-(key
-.BR i ).
-Written to by
-.BR "assho export" .
+Press i on the dashboard to import hosts from this file.
+By default, assho export prints to standard output. Review the output
+before appending it to an existing SSH configuration.
 .SH EXAMPLES
 Connect to a host directly:
 .PP
@@ -293,7 +305,7 @@ Export to SSH config so VS Code Remote can see your hosts:
 .PP
 .RS
 .EX
-assho export >> ~/.ssh/config
+assho export > ~/assho-export.conf
 .EE
 .RE
 .PP

@@ -105,7 +105,7 @@ func (m model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
-			m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+			m.refreshList()
 			if err := m.save(); err != nil {
 				m.restoreSnapshot(snapshot)
 				m.state = stateList

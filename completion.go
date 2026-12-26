@@ -8,10 +8,10 @@ import (
 func fprintAliases(w io.Writer, hosts []Host) {
 	for _, h := range hosts {
 		if !h.IsContainer {
-			fmt.Fprintln(w, h.Alias)
+			_, _ = fmt.Fprintln(w, h.Alias)
 		}
 		for _, c := range h.Containers {
-			fmt.Fprintln(w, c.Alias)
+			_, _ = fmt.Fprintln(w, c.Alias)
 		}
 	}
 }
@@ -22,8 +22,14 @@ _assho_completions() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     case "${COMP_WORDS[1]}" in
         connect|test)
-            # shellcheck disable=SC2207
-            COMPREPLY=($(compgen -W "$(assho _aliases 2>/dev/null)" -- "$cur"))
+            local name
+            COMPREPLY=()
+            while IFS= read -r name; do
+                if [[ $name == "$cur"* ]]; then
+                    COMPREPLY+=("$name")
+                fi
+            done < <(assho _aliases 2>/dev/null)
+            compopt -o filenames 2>/dev/null || true
             ;;
         completion)
             COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur"))
@@ -58,9 +64,9 @@ _assho() {
 
     case "${words[2]}" in
         connect|test)
-            local -a aliases
-            aliases=(${(f)"$(assho _aliases 2>/dev/null)"})
-            _describe 'alias' aliases
+            local -a host_names
+            host_names=(${(f)"$(assho _aliases 2>/dev/null)"})
+            compadd -- "${host_names[@]}"
             ;;
         completion)
             local -a shells

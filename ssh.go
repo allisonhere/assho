@@ -34,6 +34,32 @@ func testConnectionTrusted(h Host) tea.Cmd {
 	return func() tea.Msg { return testConnectionMsg{err: runSSHTest(h, "exit")} }
 }
 
+type availabilityMsg struct {
+	id, alias string
+	err       error
+}
+
+// A dashboard check never enrolls keys, opens a tunnel or asks for input.
+func checkAvailability(h Host) tea.Cmd {
+	return func() tea.Msg {
+		h.ForwardAgent = false
+		h.LocalForward = ""
+		args := []string{"-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=5"}
+		args = append(args, buildTrustedSSHArgs(h, false, "true")...)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ssh", args...)
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
+		if ctx.Err() != nil {
+			err = fmt.Errorf("connection timed out")
+		} else if err != nil {
+			err = fmt.Errorf("%s", cleanCommandError(out, err))
+		}
+		return availabilityMsg{id: h.ID, alias: h.Alias, err: err}
+	}
+}
+
 func runSSHTest(h Host, remoteCmd string) error {
 	if h.Hostname == "" {
 		return fmt.Errorf("hostname required")
@@ -90,6 +116,7 @@ func runSSHTest(h Host, remoteCmd string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, cmdArgs...)
+	cmd.WaitDelay = time.Second
 	if h.Password != "" && binary != "ssh" {
 		cmd.Env = append(os.Environ(), "SSHPASS="+h.Password)
 	}
@@ -117,47 +144,32 @@ func scanDockerContainersTrusted(h Host, index int, background bool) tea.Cmd {
 		// docker ps --format "{{.ID}}\t{{.Names}}\t{{.Image}}"
 		cmdStr := `docker ps --format "{{.ID}}` + "\t" + `{{.Names}}` + "\t" + `{{.Image}}"`
 
-		args := []string{
-			"-o", "BatchMode=yes",
-			"-o", "ConnectTimeout=5",
-			"-o", "StrictHostKeyChecking=yes",
+		// Discovery needs the same route as a shell, without opening tunnels
+		// or forwarding the agent on a background connection.
+		h.LocalForward = ""
+		h.ForwardAgent = false
+		args := []string{"-o", "ConnectTimeout=5", "-o", "NumberOfPasswordPrompts=1"}
+		if h.Password == "" || !commandExists("sshpass") {
+			args = append(args, "-o", "BatchMode=yes")
+		} else {
+			args = append(args, "-o", "BatchMode=no")
 		}
-		args = append(args, h.Hostname)
-		if h.User != "" {
-			args = append([]string{"-l", h.User}, args...)
-		}
-		if h.Port != "" {
-			args = append([]string{"-p", h.Port}, args...)
-		}
-		if h.IdentityFile != "" {
-			args = append([]string{"-i", expandPath(h.IdentityFile)}, args...)
-		}
-		if h.ProxyJump != "" {
-			args = append([]string{"-J", h.ProxyJump}, args...)
-		}
-		finalCmd := "ssh"
-		sshArgs := append(args, cmdStr)
-
-		if h.Password != "" {
-			sshpassPath, err := exec.LookPath("sshpass")
-			if err == nil {
-				sshArgs = append([]string{"-e", "ssh"}, sshArgs...)
-				finalCmd = sshpassPath
-			}
-		}
-
+		args = append(args, buildTrustedSSHArgs(h, false, cmdStr)...)
+		finalCmd, sshArgs, env, _ := buildSSHCommand(h.Password, args)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, finalCmd, sshArgs...)
-		if h.Password != "" && finalCmd != "ssh" {
-			cmd.Env = append(os.Environ(), "SSHPASS="+h.Password)
-		}
-		output, err := cmd.CombinedOutput()
+		cmd.Env = append(os.Environ(), env...)
+		cmd.WaitDelay = time.Second
+		output, err := cmd.Output()
 		if err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
 				return scanDockerMsg{hostID: h.ID, hostIndex: index, err: fmt.Errorf("scan timed out"), background: background}
 			}
-			return scanDockerMsg{hostID: h.ID, hostIndex: index, err: fmt.Errorf("scan failed: %v", err), background: background}
+			if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+				err = fmt.Errorf("%s", strings.Join(strings.Fields(string(exit.Stderr)), " "))
+			}
+			return scanDockerMsg{hostID: h.ID, hostIndex: index, err: err, background: background}
 		}
 
 		var containers []Host
@@ -248,8 +260,25 @@ func formatTestStatus(err error) (string, bool) {
 	}
 	if strings.Contains(msg, "Host key verification failed") ||
 		strings.Contains(msg, "authenticity of host") ||
-		strings.Contains(msg, "No RSA host key is known") {
-		return "Host key is unknown. Retry the action to review its fingerprint.", false
+		strings.Contains(msg, "host key is known") {
+		return "Host key is unknown. Verify the fingerprint via Enter in the dashboard.", false
+	}
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "permission denied") && !strings.Contains(lower, "docker"):
+		return "SSH denied access. Check username, key and agent. " + msg, false
+	case strings.Contains(lower, "could not resolve hostname"):
+		return "Check hostname and DNS. " + msg, false
+	case strings.Contains(lower, "connection refused"):
+		return "Check SSH port and service. " + msg, false
+	case strings.Contains(lower, "docker") && (strings.Contains(lower, "not found") || strings.Contains(lower, "cannot connect")):
+		return "Check Docker on the host. " + msg, false
+	case strings.Contains(lower, "password has expired") || strings.Contains(lower, "password expired"):
+		return "Renew the password interactively. " + msg, false
+	case strings.Contains(lower, "connection reset") || strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "timed out"):
+		return "Check network, VPN or jump host. " + msg, false
+	case strings.Contains(lower, "docker") && strings.Contains(lower, "permission denied"):
+		return "Check Docker permissions. " + msg, false
 	}
 	return msg, false
 }

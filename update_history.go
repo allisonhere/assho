@@ -24,7 +24,7 @@ func (m model) updateHistory(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.connectToHost(i)
 		}
 	case "e":
-		if i, ok := m.historyList.SelectedItem().(Host); ok {
+		if i, ok := m.historyList.SelectedItem().(Host); ok && !i.IsContainer {
 			idx := findHostIndexByID(m.rawHosts, i.ID)
 			if idx == -1 {
 				m.status.message = "Host no longer exists"

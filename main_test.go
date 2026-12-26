@@ -20,16 +20,21 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "failed to create temp dir: %v\n", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmp)
 
 	cliTestBinary = filepath.Join(tmp, "assho")
 	out, err := exec.Command("go", "build", "-o", cliTestBinary, ".").CombinedOutput()
 	if err != nil {
+		_ = os.RemoveAll(tmp)
 		fmt.Fprintf(os.Stderr, "failed to build assho binary: %v\n%s\n", err, out)
 		os.Exit(1)
 	}
 
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := os.RemoveAll(tmp); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = 1
+	}
+	os.Exit(code)
 }
 
 // writeTempConfig saves hosts to a fresh temp HOME and returns that HOME path.

@@ -32,7 +32,7 @@ func (m model) updateGroupPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.groupPrompt.action == "create" {
 			snapshot := m.snapshot()
 			m.rawGroups = append(m.rawGroups, Group{ID: newGroupID(), Name: name, Expanded: true})
-			m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+			m.refreshList()
 			if err := m.save(); err != nil {
 				m.restoreSnapshot(snapshot)
 				m.form.formError = fmt.Sprintf("failed to save group changes: %v", err)
@@ -46,7 +46,7 @@ func (m model) updateGroupPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
-			m.list.SetItems(flattenHosts(m.rawGroups, m.rawHosts))
+			m.refreshList()
 			if err := m.save(); err != nil {
 				m.restoreSnapshot(snapshot)
 				m.form.formError = fmt.Sprintf("failed to save group changes: %v", err)

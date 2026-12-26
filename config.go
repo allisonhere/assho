@@ -35,11 +35,13 @@ type Host struct {
 	GroupID      string `json:"group_id,omitempty"`
 
 	// Docker Support
-	Containers  []Host `json:"containers,omitempty"` // Nested hosts (containers)
-	IsContainer bool   `json:"is_container,omitempty"`
-	Expanded    bool   `json:"-"` // UI State
-	ParentID    string `json:"-"` // Reference to parent (SSH host)
-	ListIndent  int    `json:"-"` // UI indent level for tree rendering
+	Containers     []Host `json:"containers,omitempty"` // Nested hosts (containers)
+	IsContainer    bool   `json:"is_container,omitempty"`
+	Expanded       bool   `json:"-"` // UI State
+	ParentAlias    string `json:"-"`
+	ParentHostname string `json:"-"`
+	ParentID       string `json:"-"` // Reference to parent (SSH host)
+	ListIndent     int    `json:"-"` // UI indent level for tree rendering
 }
 
 type Group struct {
@@ -58,7 +60,12 @@ func (g groupItem) Title() string       { return g.Name }
 func (g groupItem) Description() string { return "group" }
 
 // FilterValue implements list.Item
-func (h Host) FilterValue() string { return h.Alias + " " + h.Hostname }
+func (h Host) FilterValue() string {
+	if h.IsContainer {
+		return h.Alias + " " + h.ParentAlias + " " + h.ParentHostname
+	}
+	return h.Alias + " " + h.Hostname
+}
 func (h Host) Title() string {
 	if h.IsContainer {
 		return "  🐳 " + h.Alias
@@ -339,7 +346,7 @@ func loadConfig() ([]Group, []Host, []HistoryEntry, error) {
 		}
 		return []Group{}, []Host{}, nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	bytes, readErr := io.ReadAll(f)
 	if readErr != nil {
@@ -349,6 +356,9 @@ func loadConfig() ([]Group, []Host, []HistoryEntry, error) {
 	var cfg configFile
 	if err := json.Unmarshal(bytes, &cfg); err != nil {
 		return []Group{}, []Host{}, nil, fmt.Errorf("invalid config format: %w", err)
+	}
+	if cfg.Version > configVersion {
+		return nil, nil, nil, fmt.Errorf("config version %d requires a newer Assho", cfg.Version)
 	}
 	hydratedHosts, hydrateWarnings := hydrateHostPasswords(cfg.Hosts)
 	var hydrateErr error

@@ -19,6 +19,17 @@
 
 Stop typing `ssh root@192.168.1.47 -p 2222 -i ~/.ssh/id_rsa` from memory. Assho gives you a searchable, organized dashboard for all your servers — with one-key connect.
 
+## From a host to a container shell
+
+1. Run `assho`. On first launch, `Localhost` is an example. Press `i` to import `~/.ssh/config` or `n` to add a host.
+2. Press `/`, type an alias or hostname, then press **Enter** to apply the search.
+3. On a host, press **Enter** for SSH or **Space** to expand its containers. Assho runs `docker ps` over SSH when the list is empty.
+4. Select a container with **↓** and press **Enter**. Assho opens Bash when available, otherwise `sh`. Press **Ctrl+D** on the host to retry or refresh.
+
+Search includes previously discovered containers, even in collapsed groups. Type a container name followed by its parent alias to distinguish matching names. Each container shows its parent.
+
+The remote account needs permission to run Docker. Expanded hosts refresh every 30 seconds.
+
 ## Features
 
 - **Instant connect** — select a host and hit Enter. SSH hands off immediately; the TUI exits cleanly.
@@ -31,14 +42,14 @@ Stop typing `ssh root@192.168.1.47 -p 2222 -i ~/.ssh/id_rsa` from memory. Assho 
 - **Notes** — attach a free-text note to any host (shown truncated in the list).
 - **Duplicate host** — clone any host with `c` and tweak the copy, great for similar servers.
 - **SSH config import** — pull hosts in from `~/.ssh/config` with `i`.
-- **Non-interactive CLI** — connect, test, list, or export hosts without launching the TUI (see [CLI Usage](#cli-usage)).
+- **Command-line access** — connect, test, list, or export hosts without launching the TUI (see [CLI Usage](#cli-usage)).
 - **SSH config export** — print all hosts as `~/.ssh/config` stanzas with `assho export`, so other tools (VS Code Remote, rsync, scp) can see them.
 - **Fuzzy search** — type `/` and filter across all hosts and groups by alias or hostname.
 - **Connection testing** — verify connectivity before saving with `Ctrl+T`.
 - **Identity file picker** — browse and select SSH keys with a built-in file picker.
 - **Public-key installation** — from an existing host form, press `Ctrl+K` to install its configured public key, an agent/default identity, or a separately browsed `.pub` file. Private keys never leave your machine.
 - **Staged fleet key rotation** — press `K` on the dashboard to rotate selected hosts sequentially. Assho verifies the replacement key before updating local config or removing the old remote key, keeps remote backups, and journals incomplete runs for safe resume.
-- **Reviewed host trust** — unknown SSH servers pause the current action and open a fingerprint review flow. OpenSSH records approved keys in `~/.ssh/known_hosts`; changed or revoked server keys are never replaced automatically.
+- **Reviewed host trust** — interactive connections to unknown servers open a fingerprint review flow. OpenSSH records approved keys in `~/.ssh/known_hosts`; changed or revoked server keys are never replaced automatically.
 - **Secure password storage** — passwords stored in your OS keychain (macOS Keychain / Linux `secret-tool`), never in plaintext.
 - **Cross-platform** — Linux (amd64/arm64) and macOS (Intel/Apple Silicon).
 
@@ -47,8 +58,10 @@ Stop typing `ssh root@192.168.1.47 -p 2222 -i ~/.ssh/id_rsa` from memory. Assho 
 ### One-Line Install (Recommended)
 
 ```bash
-curl -sL https://raw.githubusercontent.com/allisonhere/assho/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/allisonhere/assho/main/install.sh | bash
 ```
+
+The installer writes `/usr/local/bin/assho`. Run `assho` after installation.
 
 ### Go Install
 
@@ -90,6 +103,8 @@ assho completion fish         # print fish completion script
 assho help                    # print usage
 ```
 
+`connect` and `test` also accept cached container names. A host alias takes precedence. Ambiguous matches are rejected. CLI connections use OpenSSH’s normal trust prompts. Connection tests require a known host key by default. Tests and Docker discovery do not request the saved local tunnel.
+
 ### Shell Completions
 
 Enable tab-completion for `assho connect` and `assho test`:
@@ -99,13 +114,14 @@ Enable tab-completion for `assho connect` and `assho test`:
 eval "$(assho completion bash)"
 ```
 
-**zsh** — add to `~/.zshrc`:
+**zsh** — add to `~/.zshrc` after initializing completion with `compinit`:
 ```zsh
 eval "$(assho completion zsh)"
 ```
 
 **fish** — run once:
 ```fish
+mkdir -p ~/.config/fish/completions
 assho completion fish > ~/.config/fish/completions/assho.fish
 ```
 
@@ -115,16 +131,17 @@ assho completion fish > ~/.config/fish/completions/assho.fish
 
 | Key | Action |
 |---|---|
-| `Enter` | Connect to selected host |
+| `Enter` | Connect to a host or container, or toggle a group |
 | `n` | New host |
 | `e` | Edit selected host |
 | `c` | Duplicate selected host |
 | `d` | Delete (press twice to confirm) |
 | `p` | Pin / unpin host |
-| `Space` | Expand/collapse host containers |
+| `Space` | Toggle a host’s containers or a group |
 | `→` | Expand host or group (auto-scans Docker if empty) |
 | `←` | Collapse host or group |
 | `Ctrl+D` | Force re-scan Docker containers immediately |
+| `Ctrl+T` | Check SSH access on the selected host once |
 | `/` | Filter / search |
 | `h` | Recent connection history |
 | `i` | Import hosts from `~/.ssh/config` |
@@ -136,6 +153,8 @@ assho completion fish > ~/.config/fish/completions/assho.fish
 | `a` | About |
 | `?` | Keybinding help |
 | `q` | Quit |
+
+Dashboard checks run `true` over SSH with strict host-key checking and batch mode. They use keys or an agent and skip saved passwords and local tunnels. If the check fails, press `Enter` for an interactive connection. No checks run automatically.
 
 #### History
 
@@ -167,13 +186,15 @@ The form responds to both terminal width and height. Terminals at least 100 colu
 
 Fleet rotation is intended for small-to-medium sets of saved SSH hosts. Select hosts, choose an existing private key or generate a new Ed25519 key, and confirm. For each host Assho preflights access, installs the public key, authenticates using only the replacement key, updates the saved `IdentityFile`, backs up `~/.ssh/authorized_keys`, removes the exact old key, and verifies once more. A host failure stops destructive steps for that host but does not stop later hosts.
 
+Press `K`, then `r` to resume an interrupted run. Assho skips hosts already marked complete, failed, or in need of cleanup. Review those results before retrying. If rollback fails, the summary flags the host for cleanup. Check its authorized keys and backup before starting another run.
+
 Rotation journals are stored with mode `0600` under `~/.config/assho/rotation-runs/`; the directory uses mode `0700`. Journals contain paths, fingerprints, stages, and errors—never passwords or private-key contents. Assho manages the standard `~/.ssh/authorized_keys` file only. Hosts using `AuthorizedKeysCommand` or a nonstandard `AuthorizedKeysFile` need manual cleanup. Large fleets should use SSH certificates or configuration management instead.
 
 The workflow requires OpenSSH tools (`ssh`, `ssh-copy-id`, and `ssh-keygen`). When an SSH agent is active, Assho uses `ssh-add` once so passphrase-protected identities can be reused across the run; without an agent, it uses the selected identity directly and the strict verification step safely rejects an unusable key before anything destructive happens. `sshpass` remains optional and is used through its environment interface when a saved password is available; otherwise the terminal presents the normal interactive SSH prompt.
 
 #### Server host-key trust
 
-Before any TUI SSH action, Assho checks the server against the standard user and system known-hosts files. An unknown server opens a confirmation overlay, then hands control to OpenSSH so it can display the SHA256 fingerprint and write an approved entry itself. Compare that fingerprint with the server console or another trusted source. Assho never silently accepts or replaces a changed host key; a mismatch remains a hard failure.
+Before an interactive TUI connection, Assho checks the server against the standard user and system known-hosts files. An unknown server opens a confirmation overlay, then hands control to OpenSSH so it can display the SHA256 fingerprint and write an approved entry itself. Compare that fingerprint with the server console or another trusted source. Assho never silently accepts or replaces a changed host key; a mismatch remains a hard failure.
 
 ### Form Fields
 
@@ -210,14 +231,16 @@ Before any TUI SSH action, Assho checks the server against the standard user and
 
 ## Configuration
 
-Sessions are stored in `~/.config/assho/hosts.json` (mode `0600`).
+Assho saves hosts, groups, cached containers, history, and keychain references in `~/.config/assho/hosts.json` (mode `0600`). Saved passwords live in macOS Keychain or Linux Secret Service via `secret-tool`.
+
+If Assho can’t read the config or detects a newer format, it blocks saves. Back up the file, fix the reported error or upgrade Assho, then reopen it. If the keychain is locked, editing other fields preserves the password reference.
 
 ### Environment Variables
 
 | Variable | Description |
 |---|---|
 | `ASSHO_STORE_PASSWORD` | Set to `0` or `false` to disable password persistence |
-| `ASSHO_INSECURE_TEST` | Development only: set to `1` to bypass host-key verification for connection tests |
+| `ASSHO_INSECURE_TEST` | Development only. Set to `1` to bypass host-key verification for `assho test` and the form test. Dashboard `Ctrl+T` stays strict. |
 
 ## Built With
 
@@ -227,4 +250,4 @@ Sessions are stored in `~/.config/assho/hosts.json` (mode `0600`).
 
 ## License
 
-[MIT](LICENSE) — made by [Allison](https://github.com/allisonhere)
+MIT — made by [Allison](https://github.com/allisonhere)

@@ -27,14 +27,15 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open ssh config: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	type hostBlock struct {
-		patterns []string
-		hostname string
-		user     string
-		port     string
-		identity string
+		patterns                []string
+		hostname                string
+		user                    string
+		port                    string
+		identity                string
+		proxyJump, localForward string
 	}
 
 	var blocks []hostBlock
@@ -118,9 +119,17 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 			if current.port == "" {
 				current.port = args
 			}
+		case "proxyjump":
+			if current.proxyJump == "" {
+				current.proxyJump = args
+			}
+		case "localforward":
+			if fields := strings.Fields(args); len(fields) == 2 && current.localForward == "" {
+				current.localForward = strings.Join(fields, ":")
+			}
 		case "identityfile":
 			if current.identity == "" {
-				current.identity = args
+				current.identity = strings.Trim(args, `"`)
 			}
 		}
 	}
@@ -159,6 +168,12 @@ func parseSSHConfigDepth(path string, depth int) ([]Host, error) {
 			}
 			if h.Port == "" {
 				h.Port = block.port
+			}
+			if h.ProxyJump == "" {
+				h.ProxyJump = block.proxyJump
+			}
+			if h.LocalForward == "" {
+				h.LocalForward = block.localForward
 			}
 			if h.IdentityFile == "" {
 				h.IdentityFile = block.identity
@@ -250,28 +265,44 @@ func fprintSSHConfig(w io.Writer, hosts []Host) {
 		if h.IsContainer {
 			continue
 		}
-		fmt.Fprintf(w, "Host %s\n", h.Alias)
+		_, _ = fmt.Fprintf(w, "Host %s\n", h.Alias)
 		if h.Hostname != "" {
-			fmt.Fprintf(w, "    HostName %s\n", h.Hostname)
+			_, _ = fmt.Fprintf(w, "    HostName %s\n", h.Hostname)
 		}
 		if h.User != "" {
-			fmt.Fprintf(w, "    User %s\n", h.User)
+			_, _ = fmt.Fprintf(w, "    User %s\n", h.User)
 		}
 		if h.Port != "" && h.Port != "22" {
-			fmt.Fprintf(w, "    Port %s\n", h.Port)
+			_, _ = fmt.Fprintf(w, "    Port %s\n", h.Port)
 		}
 		if h.IdentityFile != "" {
-			fmt.Fprintf(w, "    IdentityFile %s\n", h.IdentityFile)
+			identity := h.IdentityFile
+			if strings.ContainsAny(identity, " \t") {
+				identity = fmt.Sprintf("%q", identity)
+			}
+			_, _ = fmt.Fprintf(w, "    IdentityFile %s\n", identity)
 		}
 		if h.ForwardAgent {
-			fmt.Fprintf(w, "    ForwardAgent yes\n")
+			_, _ = fmt.Fprintf(w, "    ForwardAgent yes\n")
 		}
 		if h.ProxyJump != "" {
-			fmt.Fprintf(w, "    ProxyJump %s\n", h.ProxyJump)
+			_, _ = fmt.Fprintf(w, "    ProxyJump %s\n", h.ProxyJump)
 		}
 		if h.LocalForward != "" {
-			fmt.Fprintf(w, "    LocalForward %s\n", h.LocalForward)
+			// Split -L syntax before the destination, retaining any bind address.
+			forward := h.LocalForward
+			if end := strings.LastIndex(forward, ":"); end > 0 {
+				dest := forward[:end]
+				split := strings.LastIndex(dest, ":")
+				if strings.HasSuffix(dest, "]") {
+					split = strings.LastIndex(dest, ":[")
+				}
+				if split > 0 {
+					forward = forward[:split] + " " + forward[split+1:]
+				}
+			}
+			_, _ = fmt.Fprintf(w, "    LocalForward %s\n", forward)
 		}
-		fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(w)
 	}
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 — 2026-12-26
+
+- Protect unreadable or newer configuration files from being overwritten. Resolve the warning and reopen Assho to save changes.
+- Search discovered containers by name and parent host. Selection survives Docker refreshes, and recent containers reconnect through their parent.
+- Press `Ctrl+T` on a host to check SSH access once. The dashboard shows connection guidance and Docker retry shortcuts.
+- Preserve SSH routing on import and export, and retain password references when editing with a locked keychain.
+- Stop rotation when a checkpoint fails, report incomplete rollback, and verify the replacement again before removing the previous key.
+- Preserve aliases with spaces in Bash completion. The installer downloads into a temporary directory and leaves launching Assho to you.
+
 ## v0.2.0 — 2026-07-22
 
 Assho now includes a complete SSH key-management workflow and a responsive host editor.

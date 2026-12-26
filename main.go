@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,11 +22,12 @@ USAGE
   assho <command> [args]        run a CLI command
 
 COMMANDS
-  connect <alias>               connect directly to a host, no TUI
-  test <alias>                  test SSH connectivity; exits 0 on success
+  connect <alias>               connect to a host or cached container
+  test <alias>                  test a host or cached container (exit 0/1)
   list                          print all hosts as a table
-  export [--output <file>]      print all hosts as SSH config stanzas
+  export [-o|--output <file>]   export hosts as SSH config stanzas
   completion <bash|zsh|fish>    print shell completion script
+  help                          show this help
 
 OPTIONS
   --version, -v                 print version and exit
@@ -34,7 +36,8 @@ OPTIONS
 SHELL COMPLETIONS
   bash    eval "$(assho completion bash)"
   zsh     eval "$(assho completion zsh)"
-  fish    assho completion fish > ~/.config/fish/completions/assho.fish
+  fish    mkdir -p ~/.config/fish/completions
+          assho completion fish > ~/.config/fish/completions/assho.fish
 `
 
 type resolvedAliasTarget struct {
@@ -100,8 +103,8 @@ func resolveAliasForCLITest(hosts []Host, alias string) (*resolvedAliasTarget, e
 }
 
 func fprintCLIList(w io.Writer, hosts []Host) {
-	fmt.Fprintf(w, "%-20s %-30s %-6s %-16s %s\n", "ALIAS", "HOST", "PORT", "USER", "NOTES")
-	fmt.Fprintln(w, strings.Repeat("-", 80))
+	_, _ = fmt.Fprintf(w, "%-20s %-30s %-6s %-16s %s\n", "ALIAS", "HOST", "PORT", "USER", "NOTES")
+	_, _ = fmt.Fprintln(w, strings.Repeat("-", 80))
 	for _, h := range hosts {
 		if h.IsContainer {
 			continue
@@ -114,7 +117,7 @@ func fprintCLIList(w io.Writer, hosts []Host) {
 		if len(notes) > 30 {
 			notes = notes[:29] + "…"
 		}
-		fmt.Fprintf(w, "%-20s %-30s %-6s %-16s %s\n", h.Alias, h.Hostname, port, h.User, notes)
+		_, _ = fmt.Fprintf(w, "%-20s %-30s %-6s %-16s %s\n", h.Alias, h.Hostname, port, h.User, notes)
 	}
 }
 
@@ -154,8 +157,13 @@ func cliExport(args []string) {
 		fmt.Fprintf(os.Stderr, "error creating output file: %v\n", err)
 		os.Exit(1)
 	}
-	defer f.Close()
-	fprintSSHConfig(f, hosts)
+	var buf strings.Builder
+	fprintSSHConfig(&buf, hosts)
+	_, writeErr := io.WriteString(f, buf.String())
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing SSH config: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func cliList() {
